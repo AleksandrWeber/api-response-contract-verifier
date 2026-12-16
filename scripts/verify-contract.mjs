@@ -1,0 +1,636 @@
+import { createRequire } from "node:module";
+import dns from "node:dns";
+import fs from "node:fs";
+import https from "node:https";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_RESPONSE_BYTES = 1048576;
+const MAX_SCHEMA_BYTES = 1048576;
+const REQUIRED_AJV_VERSION = "8.20.0";
+
+const MESSAGES = Object.freeze({
+  INVALID_URL: "The URL is not valid.",
+  HTTPS_REQUIRED: "Only HTTPS URLs are supported.",
+  SSRF_BLOCKED: "The target address is not allowed.",
+  DNS_LOOKUP_FAILED: "The host could not be resolved.",
+  REDIRECT_BLOCKED: "Redirects are not allowed.",
+  TIMEOUT: "The request timed out.",
+  RESPONSE_TOO_LARGE: "The response is larger than 1 MiB.",
+  CONNECTION_FAILED: "The connection failed.",
+  REQUEST_FAILED: "The HTTP request failed.",
+  TLS_FAILED: "The TLS certificate could not be verified.",
+  NODE_UNSUPPORTED: "Node.js 18 or newer is required.",
+  AJV_MISSING: "ajv@8.20.0 is not installed in this project's node_modules. Install it with: npm install ajv@8.20.0",
+  AJV_VERSION: "Installed ajv is not 8.20.0. Install ajv@8.20.0 in the project root: npm install ajv@8.20.0",
+  AJV_PATH: "AJV must be installed in this project's own node_modules. A copy from another directory cannot be used. Install it with: npm install ajv@8.20.0",
+  HTTP_STATUS: "The HTTP status is not 200.",
+  CONTENT_TYPE: "The Content-Type is not application/json.",
+  INVALID_JSON: "The response body is not valid JSON.",
+  FILE_READ: "The schema file could not be read.",
+  INVALID_SCHEMA_JSON: "The schema file is not valid JSON.",
+  SCHEMA_NOT_OBJECT: "The schema document is not a JSON object.",
+  UNSUPPORTED_DRAFT: "The schema draft is not supported.",
+  EXTERNAL_REF: "External schema references are not supported.",
+  UNRESOLVED_REF: "A local schema reference could not be resolved.",
+  AJV_COMPILE: "The schema is not compatible with the verifier.",
+});
+
+const TLS_FAILURE_CODES = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_REVOKED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "ERR_TLS_CERT_ALTNAME_FORMAT",
+]);
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
+const SENSITIVE_QUERY_KEYS = new Set([
+  "api_key", "apikey", "api-key", "key", "access_token", "token", "password",
+  "passwd", "secret", "auth", "authorization", "signature", "sig", "jwt",
+  "session", "cookie", "credential", "client_secret",
+]);
+
+const blockedAddresses = new net.BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
+  ["224.0.0.0", 4], ["240.0.0.0", 4],
+]) {
+  blockedAddresses.addSubnet(address, prefix, "ipv4");
+}
+for (const [address, prefix] of [
+  ["::", 128], ["::1", 128], ["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
+  ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["2002::", 16], ["fc00::", 7],
+  ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+]) {
+  blockedAddresses.addSubnet(address, prefix, "ipv6");
+}
+
+function addressType(ip) {
+  const kind = net.isIP(ip);
+  if (kind === 4) return "ipv4";
+  if (kind === 6) return "ipv6";
+  return "";
+}
+
+function isBlockedAddress(ip) {
+  const type = addressType(ip);
+  if (!type) return true;
+  return blockedAddresses.check(ip, type);
+}
+
+function contained(parentReal, childReal) {
+  const relative = path.relative(parentReal, childReal);
+  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+}
+
+function boundedTimeout(value) {
+  if (!Number.isInteger(value) || value <= 0) return DEFAULT_TIMEOUT_MS;
+  return Math.min(value, DEFAULT_TIMEOUT_MS);
+}
+
+function boundedBytes(value) {
+  if (!Number.isInteger(value) || value <= 0) return MAX_RESPONSE_BYTES;
+  return Math.min(value, MAX_RESPONSE_BYTES);
+}
+
+function nodeIsSupported() {
+  const major = Number.parseInt(process.versions.node, 10);
+  return Number.isInteger(major) && major >= 18;
+}
+
+function hostnameFromUrl(url) {
+  let hostname = url.hostname;
+  if (hostname.startsWith("[") && hostname.endsWith("]")) hostname = hostname.slice(1, -1);
+  while (hostname.endsWith(".")) hostname = hostname.slice(0, -1);
+  return hostname;
+}
+
+function isBlockedHostname(hostname) {
+  const name = hostname.toLowerCase();
+  return name === "localhost" || name === "localhost.localdomain" || name === "metadata.google.internal" || name === "metadata.goog" || name.endsWith(".localhost");
+}
+
+function redactUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return "[invalid-url]";
+  }
+  url.username = "";
+  url.password = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) url.searchParams.set(key, "REDACTED");
+  }
+  return url.toString();
+}
+
+function dependencyFailure(code) {
+  return { ok: false, code, message: MESSAGES[code] };
+}
+
+function loadAjv() {
+  const projectRoot = path.resolve(process.cwd());
+  let projectReal;
+  try {
+    projectReal = fs.realpathSync(projectRoot);
+  } catch {
+    return dependencyFailure("AJV_MISSING");
+  }
+  const packageJson = path.join(projectRoot, "package.json");
+  const nodeModulesPath = path.join(projectRoot, "node_modules");
+  const ajvPath = path.join(nodeModulesPath, "ajv");
+  const manifestPath = path.join(ajvPath, "package.json");
+  if (!fs.existsSync(packageJson) || !fs.existsSync(manifestPath)) {
+    return dependencyFailure("AJV_MISSING");
+  }
+  let nodeModulesReal;
+  let ajvReal;
+  try {
+    nodeModulesReal = fs.realpathSync(nodeModulesPath);
+    ajvReal = fs.realpathSync(ajvPath);
+  } catch {
+    return dependencyFailure("AJV_MISSING");
+  }
+  if (!contained(projectReal, nodeModulesReal) || !contained(nodeModulesReal, ajvReal)) {
+    return dependencyFailure("AJV_PATH");
+  }
+  let manifestVersion;
+  try {
+    manifestVersion = JSON.parse(fs.readFileSync(manifestPath, "utf8")).version;
+  } catch {
+    return dependencyFailure("AJV_MISSING");
+  }
+  if (manifestVersion !== REQUIRED_AJV_VERSION) {
+    return { ok: false, code: "AJV_VERSION", message: MESSAGES.AJV_VERSION, version: manifestVersion };
+  }
+  try {
+    const require = createRequire(packageJson);
+    const resolvedReal = fs.realpathSync(require.resolve("ajv"));
+    if (!contained(ajvReal, resolvedReal)) return dependencyFailure("AJV_PATH");
+    const loadedVersion = require("ajv/package.json").version;
+    if (loadedVersion !== REQUIRED_AJV_VERSION) {
+      return { ok: false, code: "AJV_VERSION", message: MESSAGES.AJV_VERSION, version: loadedVersion, resolved: resolvedReal };
+    }
+    return {
+      ok: true,
+      Ajv: require("ajv"),
+      version: loadedVersion,
+      resolved: resolvedReal,
+      realpath: resolvedReal,
+    };
+  } catch {
+    return dependencyFailure("AJV_MISSING");
+  }
+}
+
+function schemaError(code) {
+  return { code, message: MESSAGES[code] };
+}
+
+function hasExternalRef(value, seen, depth) {
+  if (!value || typeof value !== "object") return false;
+  if (depth > 40 || seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((item) => hasExternalRef(item, seen, depth + 1));
+  if (typeof value.$ref === "string" && !value.$ref.startsWith("#")) return true;
+  return Object.values(value).some((item) => hasExternalRef(item, seen, depth + 1));
+}
+
+function failedSchema(status, code, draft) {
+  return {
+    status,
+    source: "explicit",
+    draft,
+    schemaValid: false,
+    ajvCompatible: false,
+    errors: [schemaError(code)],
+    warnings: [],
+    confirmed: false,
+    validate: null,
+  };
+}
+
+function prepareSchema(schemaPath, Ajv) {
+  let text;
+  try {
+    const stat = fs.statSync(schemaPath);
+    if (!stat.isFile() || stat.size > MAX_SCHEMA_BYTES) return failedSchema("ERROR", "FILE_READ", null);
+    text = fs.readFileSync(schemaPath, "utf8");
+  } catch {
+    return failedSchema("ERROR", "FILE_READ", null);
+  }
+  let schema;
+  try {
+    schema = JSON.parse(text);
+  } catch {
+    return failedSchema("INVALID", "INVALID_SCHEMA_JSON", null);
+  }
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return failedSchema("INVALID", "SCHEMA_NOT_OBJECT", null);
+  }
+  const declared = typeof schema.$schema === "string" ? schema.$schema : null;
+  const warnings = [];
+  let draft = declared;
+  if (!declared) {
+    draft = DRAFT_07;
+    warnings.push({ code: "DRAFT_NOT_DECLARED", message: "The schema does not declare a draft. draft-07 is assumed." });
+  } else if (declared !== DRAFT_07) {
+    return { ...failedSchema("UNSUPPORTED", "UNSUPPORTED_DRAFT", draft), warnings };
+  }
+  if (hasExternalRef(schema, new Set(), 0)) {
+    return { ...failedSchema("UNSUPPORTED", "EXTERNAL_REF", draft), warnings };
+  }
+  const before = JSON.stringify(schema);
+  try {
+    const ajv = new Ajv({ strict: true, allErrors: true });
+    const validate = ajv.compile(structuredClone(schema));
+    if (JSON.stringify(schema) !== before) return failedSchema("INVALID", "AJV_COMPILE", draft);
+    return {
+      status: "READY",
+      source: "explicit",
+      draft,
+      schemaValid: true,
+      ajvCompatible: true,
+      errors: [],
+      warnings,
+      confirmed: false,
+      validate,
+    };
+  } catch (error) {
+    const unresolved = error instanceof Error && /can(?:'t|not) resolve reference/i.test(error.message);
+    return { ...failedSchema("INVALID", unresolved ? "UNRESOLVED_REF" : "AJV_COMPILE", draft), warnings };
+  }
+}
+
+function publicContract(prepared) {
+  return {
+    status: prepared.status,
+    source: prepared.source,
+    draft: prepared.draft,
+    schemaValid: prepared.schemaValid,
+    ajvCompatible: prepared.ajvCompatible,
+    errors: prepared.errors,
+    warnings: prepared.warnings,
+    confirmed: false,
+  };
+}
+
+function withDeadline(promise, timeoutMs) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("timeout");
+      error.code = "ETIMEOUT";
+      reject(error);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function evaluateTarget(rawUrl, timeoutMs) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return { ok: false, code: "INVALID_URL" };
+  }
+  if (url.username || url.password) return { ok: false, code: "INVALID_URL" };
+  if (url.protocol === "http:") return { ok: false, code: "HTTPS_REQUIRED" };
+  if (url.protocol !== "https:") return { ok: false, code: "INVALID_URL" };
+  const hostname = hostnameFromUrl(url);
+  if (!hostname) return { ok: false, code: "INVALID_URL" };
+  const ipType = addressType(hostname);
+  if (ipType) {
+    if (isBlockedAddress(hostname)) return { ok: false, code: "SSRF_BLOCKED" };
+    return { ok: true, url, hostname, addresses: [{ address: hostname, family: ipType === "ipv6" ? 6 : 4 }] };
+  }
+  if (isBlockedHostname(hostname) || !hostname.includes(".")) {
+    return { ok: false, code: isBlockedHostname(hostname) ? "SSRF_BLOCKED" : "INVALID_URL" };
+  }
+  let records;
+  try {
+    records = await withDeadline(dns.promises.lookup(hostname, { all: true, verbatim: true }), timeoutMs);
+  } catch {
+    return { ok: false, code: "DNS_LOOKUP_FAILED" };
+  }
+  if (!Array.isArray(records) || records.length === 0) return { ok: false, code: "DNS_LOOKUP_FAILED" };
+  const addresses = [];
+  for (const record of records) {
+    const family = record.family === 6 ? 6 : record.family === 4 ? 4 : 0;
+    if (!family || isBlockedAddress(record.address)) return { ok: false, code: "SSRF_BLOCKED" };
+    addresses.push({ address: record.address, family });
+  }
+  return { ok: true, url, hostname, addresses };
+}
+
+function headerValue(value) {
+  if (Array.isArray(value)) return value[0] || "";
+  return typeof value === "string" ? value : "";
+}
+
+function mediaType(value) {
+  return headerValue(value).split(";")[0].trim().toLowerCase();
+}
+
+function createPinnedLookup(addresses) {
+  return (hostname, options, callback) => {
+    if (typeof options === "function") {
+      callback = options;
+      options = {};
+    }
+    const mapped = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+    if (options.all) callback(null, mapped);
+    else callback(null, mapped[0].address, mapped[0].family);
+  };
+}
+
+function safeGet({ target, timeoutMs, maxBytes }) {
+  if (target.url.protocol !== "https:") {
+    return Promise.resolve({ ok: false, code: "HTTPS_REQUIRED", message: MESSAGES.HTTPS_REQUIRED });
+  }
+  const agent = new https.Agent({ keepAlive: false });
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      agent.destroy();
+      resolve(value);
+    };
+    const fail = (code) => finish({ ok: false, code, message: MESSAGES[code] });
+    const hostname = target.hostname;
+    const options = {
+      protocol: "https:",
+      hostname,
+      method: "GET",
+      path: `${target.url.pathname}${target.url.search}`,
+      headers: { accept: "application/json" },
+      lookup: createPinnedLookup(target.addresses),
+      agent,
+      timeout: timeoutMs,
+      rejectUnauthorized: true,
+    };
+    if (target.url.port) options.port = target.url.port;
+    if (net.isIP(hostname) === 0) options.servername = hostname;
+    const req = https.request(options, (res) => {
+      if (REDIRECT_STATUSES.has(res.statusCode)) {
+        fail("REDIRECT_BLOCKED");
+        res.destroy();
+        return;
+      }
+      const lengthHeader = res.headers["content-length"];
+      if (lengthHeader !== undefined) {
+        const length = Array.isArray(lengthHeader) ? "" : String(lengthHeader);
+        if (!/^\d{1,16}$/.test(length) || Number(length) > maxBytes) {
+          fail("RESPONSE_TOO_LARGE");
+          res.destroy();
+          return;
+        }
+      }
+      const chunks = [];
+      let received = 0;
+      res.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > maxBytes) {
+          fail("RESPONSE_TOO_LARGE");
+          res.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if (!res.complete) {
+          fail("CONNECTION_FAILED");
+          return;
+        }
+        finish({
+          ok: true,
+          status: res.statusCode || 0,
+          contentType: headerValue(res.headers["content-type"]),
+          body: Buffer.concat(chunks),
+        });
+      });
+    });
+    timer = setTimeout(() => {
+      fail("TIMEOUT");
+      req.destroy();
+    }, timeoutMs);
+    req.on("timeout", () => {
+      fail("TIMEOUT");
+      req.destroy();
+    });
+    req.on("error", (error) => {
+      fail(TLS_FAILURE_CODES.has(error.code) ? "TLS_FAILED" : "REQUEST_FAILED");
+    });
+    req.end();
+  });
+}
+
+function safeAjvError(error) {
+  const safe = {
+    instancePath: error.instancePath || "/",
+    keyword: error.keyword,
+    message: error.message,
+  };
+  if (typeof error.schemaPath === "string") safe.schemaPath = error.schemaPath;
+  return safe;
+}
+
+function baseResult({ loaded, contract, status, networkAttempted, http, validation, errors, url }) {
+  return {
+    status,
+    url: redactUrl(url),
+    ajv: {
+      version: loaded.version || null,
+      resolved: loaded.resolved || null,
+      realpath: loaded.realpath || null,
+    },
+    contract: contract ? publicContract(contract) : null,
+    http,
+    validation,
+    errors,
+    networkAttempted,
+  };
+}
+
+export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
+  const timeout = boundedTimeout(timeoutMs);
+  const bytes = boundedBytes(maxBytes);
+  if (!nodeIsSupported()) {
+    return baseResult({
+      loaded: {},
+      contract: null,
+      status: "NOT_RUN",
+      networkAttempted: false,
+      http: null,
+      validation: null,
+      errors: [schemaError("NODE_UNSUPPORTED")],
+      url,
+    });
+  }
+  const loaded = loadAjv();
+  if (!loaded.ok) {
+    return baseResult({
+      loaded,
+      contract: null,
+      status: "NOT_RUN",
+      networkAttempted: false,
+      http: null,
+      validation: null,
+      errors: [{ code: loaded.code, message: loaded.message }],
+      url,
+    });
+  }
+  const contract = prepareSchema(schemaPath, loaded.Ajv);
+  if (contract.status !== "READY") {
+    return baseResult({
+      loaded,
+      contract,
+      status: "NOT_RUN",
+      networkAttempted: false,
+      http: null,
+      validation: null,
+      errors: contract.errors,
+      url,
+    });
+  }
+  const target = await evaluateTarget(url, timeout);
+  if (!target.ok) {
+    return baseResult({
+      loaded,
+      contract,
+      status: "NOT_RUN",
+      networkAttempted: false,
+      http: null,
+      validation: null,
+      errors: [{ code: target.code, message: MESSAGES[target.code] }],
+      url,
+    });
+  }
+  const response = await safeGet({ target, timeoutMs: timeout, maxBytes: bytes });
+  if (!response.ok) {
+    return baseResult({
+      loaded,
+      contract,
+      status: "FAIL",
+      networkAttempted: true,
+      http: null,
+      validation: null,
+      errors: [{ code: response.code, message: response.message }],
+      url,
+    });
+  }
+  const httpErrors = [];
+  if (response.status !== 200) httpErrors.push(schemaError("HTTP_STATUS"));
+  if (mediaType(response.contentType) !== "application/json") httpErrors.push(schemaError("CONTENT_TYPE"));
+  const http = { status: response.status, contentType: response.contentType, errors: httpErrors };
+  if (httpErrors.length > 0) {
+    return baseResult({
+      loaded,
+      contract,
+      status: "FAIL",
+      networkAttempted: true,
+      http,
+      validation: null,
+      errors: httpErrors,
+      url,
+    });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(response.body.toString("utf8"));
+  } catch {
+    return baseResult({
+      loaded,
+      contract,
+      status: "FAIL",
+      networkAttempted: true,
+      http,
+      validation: null,
+      errors: [schemaError("INVALID_JSON")],
+      url,
+    });
+  }
+  const valid = contract.validate(parsed) === true;
+  const validation = {
+    valid,
+    errors: valid ? [] : (contract.validate.errors || []).map(safeAjvError),
+  };
+  return baseResult({
+    loaded,
+    contract,
+    status: valid ? "PASS" : "FAIL",
+    networkAttempted: true,
+    http,
+    validation,
+    errors: valid ? [] : validation.errors.map((error) => ({ code: "SCHEMA", message: error.message })),
+    url,
+  });
+}
+
+export function formatReport(result) {
+  const lines = [
+    `Request URL: ${result.url}`,
+    "HTTP method: GET",
+    `HTTP status: ${result.http ? result.http.status : "not available"}`,
+    `Content-Type: ${result.http && result.http.contentType ? result.http.contentType : "not available"}`,
+    `Contract status: ${result.contract ? result.contract.status : "not available"}`,
+    `Contract validation: ${result.validation ? (result.validation.valid ? "PASS" : "FAIL") : "not run"}`,
+    `Validation errors: ${result.validation ? result.validation.errors.length : 0}`,
+  ];
+  if (result.validation) {
+    for (const error of result.validation.errors) {
+      lines.push(`- instancePath ${error.instancePath}; schemaPath ${error.schemaPath || ""}; keyword ${error.keyword}; message ${error.message}`);
+    }
+  }
+  for (const error of result.errors || []) {
+    if (error.code === "SCHEMA") continue;
+    lines.push(`Error code: ${error.code}`);
+    lines.push(`Error: ${error.message}`);
+  }
+  lines.push(`AJV version: ${result.ajv && result.ajv.version ? result.ajv.version : "not loaded"}`);
+  lines.push(`Network attempt: ${result.networkAttempted ? "yes" : "no"}`);
+  lines.push("PASS applies only to this response and this local contract.");
+  lines.push(`Final result: ${result.status}`);
+  return lines.join("\n");
+}
+
+function isDirectExecution() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return pathToFileURL(path.resolve(entry)).href === import.meta.url;
+  }
+}
+
+async function main() {
+  const url = process.argv[2];
+  const schemaPath = process.argv[3];
+  if (!url || !schemaPath || process.argv.length !== 4) {
+    console.log("Usage: node verify-contract.mjs <https-url> <schema-file>");
+    process.exitCode = 2;
+    return;
+  }
+  const result = await verifyContract({ url, schemaPath });
+  console.log(formatReport(result));
+  process.exitCode = result.status === "PASS" ? 0 : result.status === "FAIL" ? 1 : 2;
+}
+
+if (isDirectExecution()) main();
