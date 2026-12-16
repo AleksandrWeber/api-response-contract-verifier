@@ -2,6 +2,8 @@
 
 **Validate live API responses against your local JSON Schema contracts.**
 
+**Marketplace:** [API Response Contract Verifier on Agensi](https://www.agensi.io/skills/api-response-contract-verifier)
+
 API Response Contract Verifier is an Agensi Skill that helps developers verify whether a public API endpoint returns JSON data matching an expected structure defined in a local JSON Schema draft-07 file.
 
 It performs one HTTPS GET request, validates the actual response using AJV 8.20.0, and reports a clear result.
@@ -108,11 +110,15 @@ api-response-contract-verifier/
 
 ## Agensi Status
 
+**Product:** API Response Contract Verifier
+
 **Version:** 1.0.0
 
-**Status:** Submitted for Agensi review.
+**Publication status:** Live — Published
 
-The Skill has been submitted for platform review. Approval and public availability are pending.
+**Review status:** Passed Agensi review
+
+**Marketplace:** [https://www.agensi.io/skills/api-response-contract-verifier](https://www.agensi.io/skills/api-response-contract-verifier)
 
 ## License
 
