@@ -19,6 +19,16 @@ const SENTINELS = [
   "s3nt1nel-token",
   "s3nt1nel%2Denc",
   "s3nt1nel-enc",
+  "s3nt1nel-frag-pwd",
+  "s3nt1nel-frag-bearer",
+  "s3nt1nel-frag-xak",
+  "s3nt1nel-frag-api",
+  "s3nt1nel-frag-tok",
+  "s3nt1nel-frag%2Denc",
+  "s3nt1nel-frag-enc",
+  "s3nt1nel-frag-before",
+  "s3nt1nel-frag-after",
+  "s3nt1nel-frag-route",
 ];
 
 function assertNoSentinels(result, report, extra = []) {
@@ -243,5 +253,164 @@ describe("sensitive-information redaction regression", () => {
     assert.equal(result.status, "PASS");
     assert.equal(report.includes("s3cr3t-value"), false);
     assert.equal(report.includes('{"id":1'), false);
+  });
+
+  test("redacts sensitive fragment values from result, report, and serialized output", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=s3nt1nel-frag-pwd",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /#pwd=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+    assert.equal(String(transport.lastOptions.path).includes("#"), false);
+  });
+
+  test("redacts mixed-case sensitive fragment parameter names", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#PWD=s3nt1nel-frag-pwd&Bearer=s3nt1nel-frag-bearer&X-API-KEY=s3nt1nel-frag-xak",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /#PWD=REDACTED/);
+    assert.match(result.url, /Bearer=REDACTED/);
+    assert.match(result.url, /X-API-KEY=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+  });
+
+  test("redacts multiple sensitive fragment parameters and keeps non-sensitive ones", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=s3nt1nel-frag-pwd&limit=1&token=s3nt1nel-frag-tok&api_key=s3nt1nel-frag-api",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /limit=1/);
+    assert.match(result.url, /token=REDACTED/);
+    assert.match(result.url, /api_key=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+  });
+
+  test("redacts empty sensitive fragment values", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=&bearer=&x-api-key=",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /bearer=REDACTED/);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assert.equal(result.url.includes("pwd=&"), false);
+    assert.equal(report.includes("pwd=&"), false);
+  });
+
+  test("redacts percent-encoded sensitive fragment values", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=s3nt1nel-frag%2Denc&limit=1",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /limit=1/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+  });
+
+  test("leaves fragments without sensitive parameters unchanged", async () => {
+    const plain = await verifyContract({
+      url: "https://api.example.com/resource#section",
+      schemaPath,
+    });
+    assert.equal(plain.url, "https://api.example.com/resource#section");
+
+    prepareProjectCwd();
+    const queryLike = await verifyContract({
+      url: "https://api.example.com/resource#limit=1&view=full",
+      schemaPath,
+    });
+    assert.equal(queryLike.url, "https://api.example.com/resource#limit=1&view=full");
+  });
+
+  test("redacts fragment secrets when query parameters are also present", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?limit=1&pwd=s3nt1nel-pwd#token=s3nt1nel-frag-tok&view=full",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /limit=1/);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /token=REDACTED/);
+    assert.match(result.url, /view=full/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?limit=1&pwd=s3nt1nel-pwd");
+    assert.equal(String(transport.lastOptions.path).includes("#"), false);
+  });
+
+  test("redacts fragment secrets on pre-request NOT_RUN paths", async () => {
+    const result = await verifyContract({
+      url: "https://127.0.0.1/resource#pwd=s3nt1nel-frag-pwd&api_key=s3nt1nel-frag-api",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.equal(result.status, "NOT_RUN");
+    assert.equal(result.errors[0].code, "SSRF_BLOCKED");
+    assert.equal(transport.requestCount, 0);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /api_key=REDACTED/);
+    assertNoSentinels(result, report);
+  });
+
+  test("redacts fragment secrets on post-request FAIL paths", async () => {
+    transport.scenario = "error";
+    transport.errorCode = "CERT_HAS_EXPIRED";
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?limit=1#bearer=s3nt1nel-frag-bearer&x-api-key=s3nt1nel-frag-xak",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.equal(result.status, "FAIL");
+    assert.equal(result.errors[0].code, "TLS_FAILED");
+    assert.match(result.url, /bearer=REDACTED/);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?limit=1");
+    assert.equal(String(transport.lastOptions.path).includes("#"), false);
+  });
+
+  test("redacts a sensitive fragment value that appears before a question mark", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=s3nt1nel-frag-before?view=full",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /#pwd=REDACTED\?view=full/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+    assert.equal(String(transport.lastOptions.path).includes("#"), false);
+  });
+
+  test("redacts sensitive fragment values on both sides of a question mark", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#pwd=s3nt1nel-frag-before?token=s3nt1nel-frag-after",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /#pwd=REDACTED\?token=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
+  });
+
+  test("redacts a sensitive fragment value after a route prefix and question mark", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource#/route?pwd=s3nt1nel-frag-route&view=full",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /#\/route\?pwd=REDACTED&view=full/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource");
   });
 });
