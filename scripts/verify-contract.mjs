@@ -126,6 +126,27 @@ function isSensitiveQueryKey(key) {
   return SENSITIVE_QUERY_KEYS.has(String(key).toLowerCase());
 }
 
+function redactParamString(raw) {
+  if (!raw || !raw.includes("=")) return raw;
+  const params = new URLSearchParams(raw);
+  let changed = false;
+  for (const key of [...new Set(params.keys())]) {
+    if (isSensitiveQueryKey(key)) {
+      params.set(key, "REDACTED");
+      changed = true;
+    }
+  }
+  return changed ? params.toString() : raw;
+}
+
+function redactHash(hash) {
+  if (!hash) return hash;
+  const body = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!body.includes("=")) return hash.startsWith("#") ? hash : `#${body}`;
+  const redactedBody = body.split("?").map((part) => redactParamString(part)).join("?");
+  return `#${redactedBody}`;
+}
+
 function redactUrl(raw) {
   let url;
   try {
@@ -138,6 +159,7 @@ function redactUrl(raw) {
   for (const key of [...url.searchParams.keys()]) {
     if (isSensitiveQueryKey(key)) url.searchParams.set(key, "REDACTED");
   }
+  url.hash = redactHash(url.hash);
   return url.toString();
 }
 
