@@ -1,0 +1,13 @@
+{
+  "name": "api-response-contract-verifier",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Test harness for API Response Contract Verifier. Runtime AJV remains a buyer-project dependency.",
+  "scripts": {
+    "test": "node --experimental-test-module-mocks --import ./tests/helpers/register-mocks.mjs --test --test-concurrency=1 tests/classification.test.mjs tests/cli.test.mjs tests/network.test.mjs tests/preflight.test.mjs tests/reporting.test.mjs tests/response.test.mjs tests/schema.test.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
+  }
+}
