@@ -9,6 +9,27 @@ import {
   writeSchema,
 } from "./helpers/fixtures.mjs";
 
+const SENTINELS = [
+  "s3nt1nel-pwd",
+  "s3nt1nel-bearer",
+  "s3nt1nel-xak",
+  "s3nt1nel-api",
+  "s3nt1nel-tok",
+  "s3nt1nel-api-key",
+  "s3nt1nel-token",
+  "s3nt1nel%2Denc",
+  "s3nt1nel-enc",
+];
+
+function assertNoSentinels(result, report, extra = []) {
+  const haystacks = [result.url, report, JSON.stringify(result), ...extra];
+  for (const sentinel of [...SENTINELS, ...extra]) {
+    for (const haystack of haystacks) {
+      assert.equal(String(haystack).includes(sentinel), false, `leaked ${sentinel}`);
+    }
+  }
+}
+
 describe("sensitive-information redaction regression", () => {
   let schemaPath;
 
@@ -31,43 +52,140 @@ describe("sensitive-information redaction regression", () => {
     assert.equal(report.includes("secret-token"), false);
   });
 
-  test("characterization: pwd query values currently remain visible in the report", async () => {
+  test("redacts pwd query values in result.url and the report", async () => {
     const result = await verifyContract({
-      url: "https://api.example.com/resource?pwd=abcd1234",
+      url: "https://api.example.com/resource?pwd=s3nt1nel-pwd",
       schemaPath,
     });
     const report = formatReport(result);
-    // Characterization test for a known redaction gap, not a security requirement.
-    // Current V1.0 behavior: pwd is not in SENSITIVE_QUERY_KEYS.
-    // The current expected behavior exposes the query value in result.url and in the report.
-    assert.match(result.url, /pwd=abcd1234/);
-    assert.equal(report.includes("pwd=abcd1234"), true);
+    assert.match(result.url, /pwd=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?pwd=s3nt1nel-pwd");
   });
 
-  test("characterization: bearer query values currently remain visible in the report", async () => {
+  test("redacts bearer query values in result.url and the report", async () => {
     const result = await verifyContract({
-      url: "https://api.example.com/resource?bearer=abcd1234",
+      url: "https://api.example.com/resource?bearer=s3nt1nel-bearer",
       schemaPath,
     });
     const report = formatReport(result);
-    // Characterization test for a known redaction gap, not a security requirement.
-    // Current V1.0 behavior: bearer is not in SENSITIVE_QUERY_KEYS.
-    // The current expected behavior exposes the query value in result.url and in the report.
-    assert.match(result.url, /bearer=abcd1234/);
-    assert.equal(report.includes("bearer=abcd1234"), true);
+    assert.match(result.url, /bearer=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?bearer=s3nt1nel-bearer");
   });
 
-  test("characterization: x-api-key query values currently remain visible in the report", async () => {
+  test("redacts x-api-key query values in result.url and the report", async () => {
     const result = await verifyContract({
-      url: "https://api.example.com/resource?x-api-key=abcd1234",
+      url: "https://api.example.com/resource?x-api-key=s3nt1nel-xak",
       schemaPath,
     });
     const report = formatReport(result);
-    // Characterization test for a known redaction gap, not a security requirement.
-    // Current V1.0 behavior: x-api-key is not in SENSITIVE_QUERY_KEYS.
-    // The current expected behavior exposes the query value in result.url and in the report.
-    assert.match(result.url, /x-api-key=abcd1234/);
-    assert.equal(report.includes("x-api-key=abcd1234"), true);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?x-api-key=s3nt1nel-xak");
+  });
+
+  test("redacts api_key and token query values", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?api_key=s3nt1nel-api&token=s3nt1nel-tok",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /api_key=REDACTED/);
+    assert.match(result.url, /token=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?api_key=s3nt1nel-api&token=s3nt1nel-tok");
+  });
+
+  test("redacts mixed-case pwd, bearer, and x-api-key parameter names", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?PWD=s3nt1nel-pwd&Bearer=s3nt1nel-bearer&X-API-KEY=s3nt1nel-xak",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /PWD=REDACTED/);
+    assert.match(result.url, /Bearer=REDACTED/);
+    assert.match(result.url, /X-API-KEY=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(
+      transport.lastOptions.path,
+      "/resource?PWD=s3nt1nel-pwd&Bearer=s3nt1nel-bearer&X-API-KEY=s3nt1nel-xak",
+    );
+  });
+
+  test("redacts multiple sensitive parameters and preserves non-sensitive parameters", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?pwd=s3nt1nel-pwd&limit=1&bearer=s3nt1nel-bearer&x-api-key=s3nt1nel-xak",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /limit=1/);
+    assert.match(result.url, /bearer=REDACTED/);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(
+      transport.lastOptions.path,
+      "/resource?pwd=s3nt1nel-pwd&limit=1&bearer=s3nt1nel-bearer&x-api-key=s3nt1nel-xak",
+    );
+  });
+
+  test("redacts percent-encoded sensitive parameter values", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?pwd=s3nt1nel%2Denc&limit=1",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /limit=1/);
+    assertNoSentinels(result, report);
+    assert.equal(transport.lastOptions.path, "/resource?pwd=s3nt1nel%2Denc&limit=1");
+  });
+
+  test("redacts empty sensitive parameter values", async () => {
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?pwd=&bearer=&x-api-key=",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /bearer=REDACTED/);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assert.equal(result.url.includes("pwd=&"), false);
+    assert.equal(report.includes("pwd=&"), false);
+  });
+
+  test("redacts sensitive values on pre-request error paths", async () => {
+    const result = await verifyContract({
+      url: "https://127.0.0.1/resource?pwd=s3nt1nel-pwd&api_key=s3nt1nel-api",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.equal(result.status, "NOT_RUN");
+    assert.equal(result.errors[0].code, "SSRF_BLOCKED");
+    assert.equal(transport.requestCount, 0);
+    assert.match(result.url, /pwd=REDACTED/);
+    assert.match(result.url, /api_key=REDACTED/);
+    assertNoSentinels(result, report);
+  });
+
+  test("redacts sensitive values on post-request failure paths", async () => {
+    transport.scenario = "error";
+    transport.errorCode = "CERT_HAS_EXPIRED";
+    const result = await verifyContract({
+      url: "https://api.example.com/resource?token=s3nt1nel-tok&x-api-key=s3nt1nel-xak",
+      schemaPath,
+    });
+    const report = formatReport(result);
+    assert.equal(result.status, "FAIL");
+    assert.equal(result.errors[0].code, "TLS_FAILED");
+    assert.match(result.url, /token=REDACTED/);
+    assert.match(result.url, /x-api-key=REDACTED/);
+    assertNoSentinels(result, report);
+    assert.equal(
+      transport.lastOptions.path,
+      "/resource?token=s3nt1nel-tok&x-api-key=s3nt1nel-xak",
+    );
   });
 
   test("AJV enum, const, and pattern errors do not expose response field values", async () => {

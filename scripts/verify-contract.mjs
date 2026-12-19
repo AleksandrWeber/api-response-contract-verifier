@@ -55,9 +55,9 @@ const TLS_FAILURE_CODES = new Set([
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
 const SENSITIVE_QUERY_KEYS = new Set([
-  "api_key", "apikey", "api-key", "key", "access_token", "token", "password",
-  "passwd", "secret", "auth", "authorization", "signature", "sig", "jwt",
-  "session", "cookie", "credential", "client_secret",
+  "api_key", "apikey", "api-key", "x-api-key", "key", "access_token", "token",
+  "password", "passwd", "pwd", "secret", "auth", "authorization", "bearer",
+  "signature", "sig", "jwt", "session", "cookie", "credential", "client_secret",
 ]);
 
 const blockedAddresses = new net.BlockList();
@@ -122,6 +122,10 @@ function isBlockedHostname(hostname) {
   return name === "localhost" || name === "localhost.localdomain" || name === "metadata.google.internal" || name === "metadata.goog" || name.endsWith(".localhost");
 }
 
+function isSensitiveQueryKey(key) {
+  return SENSITIVE_QUERY_KEYS.has(String(key).toLowerCase());
+}
+
 function redactUrl(raw) {
   let url;
   try {
@@ -132,7 +136,7 @@ function redactUrl(raw) {
   url.username = "";
   url.password = "";
   for (const key of [...url.searchParams.keys()]) {
-    if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) url.searchParams.set(key, "REDACTED");
+    if (isSensitiveQueryKey(key)) url.searchParams.set(key, "REDACTED");
   }
   return url.toString();
 }
@@ -585,7 +589,7 @@ export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
 
 export function formatReport(result) {
   const lines = [
-    `Request URL: ${result.url}`,
+    `Request URL: ${redactUrl(result.url)}`,
     "HTTP method: GET",
     `HTTP status: ${result.http ? result.http.status : "not available"}`,
     `Content-Type: ${result.http && result.http.contentType ? result.http.contentType : "not available"}`,
