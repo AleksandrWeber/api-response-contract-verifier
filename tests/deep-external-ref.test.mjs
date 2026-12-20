@@ -37,6 +37,7 @@ describe("deep external $ref regression", () => {
     assert.equal(result.status, "NOT_RUN");
     assert.equal(result.networkAttempted, false);
     assert.equal(result.errors[0].code, "AJV_COMPILE");
+    assert.equal(transport.dnsLookupCount, 0);
     assert.equal(transport.requestCount, 0);
   });
 });

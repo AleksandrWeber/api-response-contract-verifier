@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { beforeEach, describe, test } from "node:test";
 import { verifyContract } from "../scripts/verify-contract.mjs";
 import { transport } from "./helpers/register-mocks.mjs";
@@ -63,6 +65,7 @@ describe("schema validation", () => {
     assert.equal(result.status, "NOT_RUN");
     assert.equal(result.networkAttempted, false);
     assert.equal(result.errors[0].code, "EXTERNAL_REF");
+    assert.equal(transport.dnsLookupCount, 0);
     assert.equal(transport.requestCount, 0);
   });
 
@@ -268,5 +271,131 @@ describe("E1-BL-01 exact $schema URI admission", () => {
     const mismatch = await verifySchema(DRAFT_07_SCHEMA);
     assert.equal(mismatch.status, "FAIL");
     assert.equal(mismatch.errors[0].code, "SCHEMA");
+  });
+});
+
+const EXTERNAL_HTTPS_REF = "https://example.com/external.schema.json";
+const FILE_FORM_REF = "other.json";
+
+function assertExternalRefIsolation(result) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.contract.status, "UNSUPPORTED");
+  assert.equal(result.errors[0].code, "EXTERNAL_REF");
+  assert.equal(result.networkAttempted, false);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+}
+
+async function verifyWithReadSpy(schemaPath) {
+  const reads = [];
+  const originalReadFileSync = fs.readFileSync;
+  fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+    reads.push(String(filePath));
+    return originalReadFileSync.call(this, filePath, ...rest);
+  };
+  try {
+    const result = await verifyContract({ url: PUBLIC_URL, schemaPath });
+    return { result, reads };
+  } finally {
+    fs.readFileSync = originalReadFileSync;
+  }
+}
+
+describe("E1-BL-03 external $ref rejection and network isolation", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-E-44 Draft-07 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_07_URI,
+      $ref: EXTERNAL_HTTPS_REF,
+    });
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_07_URI);
+  });
+
+  test("T-E-45 Draft-2019-09 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2019_URI,
+      $ref: EXTERNAL_HTTPS_REF,
+    });
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_2019_URI);
+  });
+
+  test("T-E-46 Draft-2020-12 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $ref: EXTERNAL_HTTPS_REF,
+    });
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_2020_URI);
+  });
+
+  test("T-E-47 Draft-07 file-form $ref is EXTERNAL_REF and does not load other.json", async () => {
+    const directory = makeTempDir();
+    const otherPath = writeSchema(directory, {
+      $schema: DRAFT_07_URI,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    }, FILE_FORM_REF);
+    const schemaPath = writeSchema(directory, {
+      $schema: DRAFT_07_URI,
+      $ref: FILE_FORM_REF,
+    });
+    const otherBefore = fs.readFileSync(otherPath, "utf8");
+    const { result, reads } = await verifyWithReadSpy(schemaPath);
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_07_URI);
+    assert.equal(fs.existsSync(otherPath), true);
+    assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false);
+  });
+
+  test("T-E-48 Draft-2019-09 file-form $ref is EXTERNAL_REF and does not load other.json", async () => {
+    const directory = makeTempDir();
+    const otherPath = writeSchema(directory, {
+      $schema: DRAFT_2019_URI,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    }, FILE_FORM_REF);
+    const schemaPath = writeSchema(directory, {
+      $schema: DRAFT_2019_URI,
+      $ref: FILE_FORM_REF,
+    });
+    const otherBefore = fs.readFileSync(otherPath, "utf8");
+    const { result, reads } = await verifyWithReadSpy(schemaPath);
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_2019_URI);
+    assert.equal(fs.existsSync(otherPath), true);
+    assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false);
+  });
+
+  test("T-E-49 Draft-2020-12 file-form $ref is EXTERNAL_REF and does not load other.json", async () => {
+    const directory = makeTempDir();
+    const otherPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    }, FILE_FORM_REF);
+    const schemaPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      $ref: FILE_FORM_REF,
+    });
+    const otherBefore = fs.readFileSync(otherPath, "utf8");
+    const { result, reads } = await verifyWithReadSpy(schemaPath);
+    assertExternalRefIsolation(result);
+    assert.equal(result.contract.draft, DRAFT_2020_URI);
+    assert.equal(fs.existsSync(otherPath), true);
+    assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true);
+    assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false);
   });
 });
