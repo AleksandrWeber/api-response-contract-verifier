@@ -228,7 +228,8 @@ function loadAjv() {
     if (!contained(ajvReal, resolvedReal)) return dependencyFailure("AJV_PATH");
     const resolved2019 = fs.realpathSync(require.resolve("ajv/dist/2019"));
     const resolved2020 = fs.realpathSync(require.resolve("ajv/dist/2020"));
-    if (!contained(ajvReal, resolved2019) || !contained(ajvReal, resolved2020)) {
+    const resolvedAnchor = fs.realpathSync(require.resolve("ajv/dist/compile/resolve"));
+    if (!contained(ajvReal, resolved2019) || !contained(ajvReal, resolved2020) || !contained(ajvReal, resolvedAnchor)) {
       return dependencyFailure("AJV_PATH");
     }
     const loadedVersion = require("ajv/package.json").version;
@@ -238,7 +239,15 @@ function loadAjv() {
     const Ajv = require("ajv");
     const Ajv2019 = require("ajv/dist/2019");
     const Ajv2020 = require("ajv/dist/2020");
+    const anchorResolve = require("ajv/dist/compile/resolve");
     if (typeof Ajv !== "function" || typeof Ajv2019 !== "function" || typeof Ajv2020 !== "function") {
+      return dependencyFailure("AJV_MISSING");
+    }
+    if (
+      typeof anchorResolve.getSchemaRefs !== "function"
+      || typeof anchorResolve.normalizeId !== "function"
+      || typeof anchorResolve.getFullPath !== "function"
+    ) {
       return dependencyFailure("AJV_MISSING");
     }
     return {
@@ -246,6 +255,7 @@ function loadAjv() {
       Ajv,
       Ajv2019,
       Ajv2020,
+      anchorResolve,
       version: loadedVersion,
       resolved: resolvedReal,
       realpath: resolvedReal,
@@ -288,6 +298,56 @@ function compilerForDraft(draft, loaded) {
   return loaded.Ajv;
 }
 
+const STANDARD_ANCHOR = /^[a-z_][-a-z0-9._]*$/i;
+
+function supportsStandardAnchor(draft) {
+  return draft === DRAFT_2019_09 || draft === DRAFT_2020_12;
+}
+
+function schemasConflict(left, right) {
+  return left !== undefined && left !== right;
+}
+
+function registerRootAnchor(ajv, resolveApi, schema, baseId, localRefs) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return;
+  const anchor = schema.$anchor;
+  if (typeof anchor !== "string") return;
+  if (!STANDARD_ANCHOR.test(anchor)) throw new Error(`invalid anchor "${anchor}"`);
+  const { schemaId, uriResolver } = ajv.opts;
+  const schId = resolveApi.normalizeId(schema[schemaId] || baseId);
+  const pathPrefix = resolveApi.getFullPath(uriResolver, schId, false);
+  let ref = `#${anchor}`;
+  if (schId) ref = resolveApi.normalizeId(uriResolver.resolve(schId, ref));
+  if (schemasConflict(localRefs[ref], schema)) {
+    throw new Error(`reference "${ref}" resolves to more than one schema`);
+  }
+  const existing = ajv.refs[ref];
+  if (typeof existing === "string" && existing !== pathPrefix) {
+    throw new Error(`reference "${ref}" resolves to more than one schema`);
+  }
+  if (existing && typeof existing === "object" && schemasConflict(existing.schema, schema)) {
+    throw new Error(`reference "${ref}" resolves to more than one schema`);
+  }
+  // Root anchors with $id resolve to an absolute URI. Store the root schema in
+  // localRefs under that same key so AJV can wrap it as a SchemaEnv. A path
+  // prefix alone is not a JSON Pointer and would not resolve to the root.
+  localRefs[ref] = schema;
+}
+
+function compileWithRootAnchorRegistration(ajv, schema, resolveApi) {
+  const originalGetSchemaRefs = resolveApi.getSchemaRefs;
+  resolveApi.getSchemaRefs = function patchedGetSchemaRefs(sch, baseId) {
+    const localRefs = originalGetSchemaRefs.call(this, sch, baseId);
+    registerRootAnchor(this, resolveApi, sch, baseId, localRefs);
+    return localRefs;
+  };
+  try {
+    return ajv.compile(schema);
+  } finally {
+    resolveApi.getSchemaRefs = originalGetSchemaRefs;
+  }
+}
+
 function prepareSchema(schemaPath, loaded) {
   let text;
   try {
@@ -322,7 +382,14 @@ function prepareSchema(schemaPath, loaded) {
   try {
     const Compiler = compilerForDraft(draft, loaded);
     const ajv = new Compiler({ strict: true, allErrors: true });
-    const validate = ajv.compile(structuredClone(schema));
+    const prepared = structuredClone(schema);
+    let validate;
+    if (supportsStandardAnchor(draft)) {
+      ajv.addKeyword("$anchor");
+      validate = compileWithRootAnchorRegistration(ajv, prepared, loaded.anchorResolve);
+    } else {
+      validate = ajv.compile(prepared);
+    }
     if (JSON.stringify(schema) !== before) return failedSchema("INVALID", "AJV_COMPILE", draft);
     return {
       status: "READY",

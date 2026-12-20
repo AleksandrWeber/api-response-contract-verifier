@@ -7,6 +7,7 @@ import { transport } from "./helpers/register-mocks.mjs";
 import {
   DRAFT_07_SCHEMA,
   PUBLIC_URL,
+  SCRIPT,
   makeTempDir,
   prepareProjectCwd,
   writeSchema,
@@ -397,5 +398,315 @@ describe("E1-BL-03 external $ref rejection and network isolation", () => {
     assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore);
     assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true);
     assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false);
+  });
+});
+
+const ANCHOR_DRAFTS = [
+  ["Draft 2019-09", DRAFT_2019_URI],
+  ["Draft 2020-12", DRAFT_2020_URI],
+];
+
+function rootAnchorSchema(uri, extra = {}) {
+  return {
+    $schema: uri,
+    $anchor: "user",
+    type: "object",
+    required: ["id"],
+    properties: {
+      id: { type: "integer" },
+      self: { $ref: "#user" },
+    },
+    ...extra,
+  };
+}
+
+function nestedAnchorSchema(uri) {
+  return {
+    $schema: uri,
+    type: "object",
+    required: ["item"],
+    properties: {
+      item: { $ref: "#node" },
+    },
+    $defs: {
+      node: { $anchor: "node", type: "string" },
+    },
+  };
+}
+
+function assertFailedAnchorIsolation(result, code) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.networkAttempted, false);
+  assert.equal(result.errors[0].code, code);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+}
+
+describe("E1-BL-04 standard $anchor support", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-E-19 valid root-level $anchor declaration and in-document $ref resolution", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      const declared = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "integer" } },
+      });
+      assert.equal(declared.status, "PASS", label);
+      assert.equal(declared.contract.status, "READY", label);
+      assert.equal(declared.contract.draft, uri, label);
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":2}}');
+      const resolved = await verifySchema(rootAnchorSchema(uri));
+      assert.equal(resolved.status, "PASS", label);
+      assert.equal(resolved.contract.status, "READY", label);
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":"bad"}}');
+      const mismatched = await verifySchema(rootAnchorSchema(uri));
+      assert.equal(mismatched.status, "FAIL", label);
+      assert.equal(mismatched.errors[0].code, "SCHEMA", label);
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"copy":1}');
+      const pointer = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "integer" },
+          copy: { $ref: "#/properties/id" },
+        },
+      });
+      assert.equal(pointer.status, "PASS", `${label} JSON Pointer`);
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":2}}');
+      const withId = await verifySchema(rootAnchorSchema(uri, { $id: "https://example.test/contract" }));
+      assert.equal(withId.status, "PASS", `${label} $id`);
+    }
+  });
+
+  test("T-E-20 valid nested $anchor declaration and in-document $ref resolution", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      transport.body = Buffer.from('{"item":"ok"}');
+      const resolved = await verifySchema(nestedAnchorSchema(uri));
+      assert.equal(resolved.status, "PASS", label);
+      assert.equal(resolved.contract.status, "READY", label);
+      assert.equal(resolved.contract.draft, uri, label);
+
+      transport.reset();
+      transport.body = Buffer.from('{"item":1}');
+      const mismatched = await verifySchema(nestedAnchorSchema(uri));
+      assert.equal(mismatched.status, "FAIL", label);
+      assert.equal(mismatched.errors[0].code, "SCHEMA", label);
+    }
+  });
+
+  test("T-E-21 unresolved standard $anchor and local JSON Pointer references", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      const missingAnchor = await verifySchema({
+        $schema: uri,
+        $ref: "#missingAnchor",
+      });
+      assertFailedAnchorIsolation(missingAnchor, "UNRESOLVED_REF");
+      assert.equal(missingAnchor.contract.draft, uri, label);
+
+      transport.reset();
+      const missingPointer = await verifySchema({
+        $schema: uri,
+        $ref: "#/$defs/missing",
+      });
+      assertFailedAnchorIsolation(missingPointer, "UNRESOLVED_REF");
+      assert.equal(missingPointer.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-22 strict mode, $anchor registration, and unknown-keyword rejection", async () => {
+    const source = fs.readFileSync(SCRIPT, "utf8");
+    assert.match(source, /new Compiler\(\{ strict: true, allErrors: true \}\)/);
+    assert.match(source, /ajv\.addKeyword\("\$anchor"\)/);
+    assert.equal(source.includes("strict: false"), false);
+    assert.equal(source.includes("strictSchema: false"), false);
+    assert.equal(source.includes("compileAsync"), false);
+    assert.equal(source.includes("loadSchema"), false);
+    assert.equal(source.includes("$dynamicAnchor"), false);
+
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      const unknown = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "integer" } },
+        notARealKeyword: true,
+      });
+      assertFailedAnchorIsolation(unknown, "AJV_COMPILE");
+      assert.equal(unknown.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-23 standard anchor syntax, invalid values, and duplicate anchors", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      const validName = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "integer" } },
+      });
+      assert.equal(validName.status, "PASS", label);
+
+      for (const invalid of ["1bad", "", "has space"]) {
+        transport.reset();
+        const result = await verifySchema({
+          $schema: uri,
+          $anchor: invalid,
+          type: "string",
+        });
+        assertFailedAnchorIsolation(result, "AJV_COMPILE");
+      }
+
+      transport.reset();
+      const nonString = await verifySchema({
+        $schema: uri,
+        $anchor: 12,
+        type: "string",
+      });
+      assertFailedAnchorIsolation(nonString, "AJV_COMPILE");
+
+      transport.reset();
+      const duplicate = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        type: "object",
+        $defs: {
+          other: { $anchor: "user", type: "string" },
+        },
+      });
+      assertFailedAnchorIsolation(duplicate, "AJV_COMPILE");
+    }
+  });
+
+  test("T-E-24 Draft-07 compiler and validation behavior remain unchanged", async () => {
+    const source = fs.readFileSync(SCRIPT, "utf8");
+    assert.match(source, /function compilerForDraft\(draft, loaded\) \{\n  if \(draft === DRAFT_2019_09\) return loaded\.Ajv2019;\n  if \(draft === DRAFT_2020_12\) return loaded\.Ajv2020;\n  return loaded\.Ajv;\n\}/);
+    assert.match(source, /if \(supportsStandardAnchor\(draft\)\) \{\n      ajv\.addKeyword\("\$anchor"\);/);
+
+    transport.reset();
+    const valid = await verifySchema(DRAFT_07_SCHEMA);
+    assert.equal(valid.status, "PASS");
+    assert.equal(valid.contract.draft, DRAFT_07_URI);
+
+    transport.reset();
+    const localRef = await verifySchema({
+      $schema: DRAFT_07_URI,
+      $defs: { id: { type: "integer" } },
+      type: "object",
+      required: ["id"],
+      properties: { id: { $ref: "#/$defs/id" } },
+    });
+    assert.equal(localRef.status, "PASS");
+
+    transport.reset();
+    const draft07Anchor = await verifySchema({
+      $schema: DRAFT_07_URI,
+      $anchor: "user",
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    });
+    assertFailedAnchorIsolation(draft07Anchor, "AJV_COMPILE");
+    assert.equal(draft07Anchor.contract.draft, DRAFT_07_URI);
+  });
+
+  test("T-E-25 $anchor preflight isolation, target traffic, and schema-retrieval prohibition", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      const unresolved = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        $ref: "#missingAnchor",
+      });
+      assertFailedAnchorIsolation(unresolved, "UNRESOLVED_REF");
+
+      transport.reset();
+      const invalid = await verifySchema({
+        $schema: uri,
+        $anchor: "1bad",
+        type: "string",
+      });
+      assertFailedAnchorIsolation(invalid, "AJV_COMPILE");
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":2}}');
+      const success = await verifySchema(rootAnchorSchema(uri));
+      assert.equal(success.status, "PASS", label);
+      assert.equal(success.contract.status, "READY", label);
+      assert.equal(success.networkAttempted, true, label);
+      assert.equal(transport.dnsLookupCount > 0, true, label);
+      assert.equal(transport.requestCount > 0, true, label);
+
+      transport.reset();
+      const external = await verifySchema({
+        $schema: uri,
+        $anchor: "user",
+        $ref: "https://example.com/external.schema.json",
+      });
+      assertExternalRefIsolation(external);
+
+      const directory = makeTempDir();
+      const otherPath = writeSchema(directory, {
+        $schema: uri,
+        type: "string",
+      }, "other.json");
+      const schemaPath = writeSchema(directory, {
+        $schema: uri,
+        $anchor: "user",
+        $ref: "other.json",
+      });
+      const otherBefore = fs.readFileSync(otherPath, "utf8");
+      transport.reset();
+      const { result, reads } = await verifyWithReadSpy(schemaPath);
+      assertExternalRefIsolation(result);
+      assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false);
+
+      const localDirectory = makeTempDir();
+      const localSchemaPath = writeSchema(localDirectory, rootAnchorSchema(uri));
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":2}}');
+      const localReads = [];
+      const originalReadFileSync = fs.readFileSync;
+      fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+        localReads.push(String(filePath));
+        return originalReadFileSync.call(this, filePath, ...rest);
+      };
+      try {
+        const localSuccess = await verifyContract({ url: PUBLIC_URL, schemaPath: localSchemaPath });
+        assert.equal(localSuccess.status, "PASS", label);
+        assert.equal(localReads.some((entry) => path.resolve(entry) === path.resolve(localSchemaPath)), true);
+        assert.equal(localReads.every((entry) => {
+          const resolved = path.resolve(entry);
+          return resolved === path.resolve(localSchemaPath)
+            || resolved.endsWith(`${path.sep}package.json`)
+            || resolved.includes(`${path.sep}node_modules${path.sep}ajv${path.sep}`);
+        }), true, label);
+      } finally {
+        fs.readFileSync = originalReadFileSync;
+      }
+    }
   });
 });
