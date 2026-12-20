@@ -43,7 +43,19 @@ npm install ajv@8.20.0
 
 The Skill does not install dependencies automatically.
 
-The implementation was tested with Node.js 24.11.1. Node.js 18 compatibility has not yet been independently verified.
+### Node.js compatibility evidence
+
+The source currently rejects Node.js older than 18. That declared minimum is not the same as verified support. The Product Owner has not yet decided the final Node.js support policy.
+
+Recorded automated-suite evidence:
+
+- Node.js 18.20.8: `npm ci` passed; `npm test` stopped before any test ran because `--experimental-test-module-mocks` is unsupported. Node.js 18 production CLI behavior was not separately tested. This result does not prove that the production CLI is broken on Node.js 18, and it does not prove full Node.js 18 support.
+- Node.js 20.20.2: 115 tests passed.
+- Node.js 22.24.0: 115 tests passed.
+- Node.js 24.11.1: 115 tests passed.
+- Node.js 24.24.0: 115 tests passed.
+
+The automated suite uses mocked DNS and HTTPS transport. Passing that suite does not prove real DNS pinning, DNS rebinding resistance, or a real TLS handshake.
 
 ## Example Request
 
@@ -60,7 +72,7 @@ The endpoint and schema above are illustrative inputs. The result depends on the
 | Status | Meaning |
 |---|---|
 | PASS | The response satisfies the specified API contract. |
-| FAIL | The HTTP response, JSON content, or schema validation failed. |
+| FAIL | A request was attempted, and the response did not meet the contract, or the request failed because of a timeout, TLS error, redirect refusal, size limit, or connection error. |
 | NOT_RUN | Execution could not safely proceed. |
 
 **Important:** PASS confirms that one specific API response matches one specific schema. It does not certify the entire API.
@@ -71,6 +83,7 @@ The Skill applies the following restrictions:
 
 - HTTPS only.
 - TLS certificate and hostname verification enabled.
+- DNS lookup is performed once, then the HTTPS connection uses only the pre-checked addresses.
 - Localhost and loopback addresses blocked.
 - Private IP addresses blocked.
 - Cloud metadata endpoints blocked.
@@ -79,6 +92,13 @@ The Skill applies the following restrictions:
 - Maximum response body: 1 MiB.
 - External schema fetching is not supported.
 - No authentication credentials are required or supported.
+- Reports redact URL credentials and selected sensitive query or fragment parameter values.
+
+Known redaction limitations:
+
+- Only the configured sensitive key names are redacted.
+- A fragment that is not a `key=value` pair is left unchanged.
+- Response bodies and field values are not printed, but redaction is not a general secret scanner.
 
 The JSON Schema remains on the buyer's local machine and is not uploaded to an external service by the Skill.
 
@@ -98,14 +118,27 @@ The following features are not supported:
 - Continuous API monitoring.
 - Multi-step API testing.
 
+HTTP 300 is not classified as `REDIRECT_BLOCKED`. Current behavior treats a 300 response as `FAIL` / `HTTP_STATUS` and does not follow `Location`. Whether that classification should change is an open Product Owner decision.
+
+## V1.1 repository status
+
+V1.1 work in this repository added a mocked regression suite, security-control tests, query-parameter redaction hardening, and URL-fragment redaction. Runtime request behavior remains one public HTTPS GET against a local draft-07 schema.
+
+The current test command is `npm test`. On Node.js 24.11.1, that command currently reports 115 passing tests. DNS pinning and TLS tests in this suite use mocked transport.
+
+Real DNS pinning, DNS rebinding, and real TLS handshake verification remain deferred technical debt. No user-controlled public test domain or public HTTPS fixture environment is currently available. Mocked tests do not complete that verification.
+
 ## Project Structure
 
 ```text
 api-response-contract-verifier/
 ├── SKILL.md
 ├── README.md
-└── scripts/
-    └── verify-contract.mjs
+├── package.json
+├── package-lock.json
+├── scripts/
+│   └── verify-contract.mjs
+└── tests/
 ```
 
 ## Agensi Status

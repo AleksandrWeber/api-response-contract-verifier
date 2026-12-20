@@ -13,11 +13,11 @@ PASS means that this specific HTTPS GET response matched this specific local con
 
 The Skill does not upload the schema to an external service. It reads the schema from the buyer's machine and makes one GET request to the HTTPS URL the user selected.
 
-Agensi has not approved this Skill or its permissions. A platform security review is a separate step.
+The Agensi listing is published and passed Agensi review. Hosts may still enforce permissions differently; this Skill does not claim additional platform guarantees beyond that listing status.
 
 ## Requirements
 
-- Node.js 18 or newer, installed by the buyer.
+- Node.js 18 or newer, installed by the buyer. The source currently rejects older versions. Automated-suite evidence and unverified production CLI behavior are recorded in `README.md`. Full Node.js 18 support is not claimed here.
 - A project root that contains `package.json`.
 - `ajv@8.20.0` installed in that project's own `node_modules`.
 - A local JSON Schema file. Draft-07 is supported. A file that does not declare `$schema` is treated as draft-07 and the report includes a warning. Any other declared draft is rejected.
@@ -74,7 +74,7 @@ Whether a host can enforce a runtime file path or an empty allowed-host list is 
 - The timeout is 10 seconds and cannot be raised.
 - The response body limit is 1 MiB, checked from `Content-Length` and from the bytes received.
 - External schema references are not fetched.
-- The report can show the final result, HTTP status, content type, a JSON Pointer, the AJV keyword, and a short message. It does not print the response body, field values, tokens, or sensitive query parameters.
+- The report can show the final result, HTTP status, content type, a JSON Pointer, the AJV keyword, and a short message. It does not print the response body, field values, tokens, or sensitive query or fragment parameter values. A fragment that is not a `key=value` pair is not redacted.
 
 ## Scope exclusions
 

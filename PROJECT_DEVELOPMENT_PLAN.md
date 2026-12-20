@@ -9,7 +9,27 @@
 
 This document records a verified V1.0 baseline, a proposed Agile working model, and a proposed backlog and roadmap. Implementation, Git operations, and Agensi listing changes remain under Product Owner authority.
 
+## Current status after V1.1 work
+
+The Sprint 0 sections below describe the repository as it existed on 19 December 2026 at `94024d7`. They are historical. The current `main` HEAD is `10cb278`.
+
+Current verified repository facts:
+
+- Production runtime remains `scripts/verify-contract.mjs`: one public HTTPS GET, local draft-07 schema, AJV 8.20.0, `PASS` / `FAIL` / `NOT_RUN`.
+- The repository now includes `package.json`, `package-lock.json`, and a mocked automated suite. `npm test` currently reports 115 tests.
+- Merged V1.1 work includes the regression suite, security-control tests, query-parameter redaction hardening, and URL-fragment redaction.
+- DNS pinning and TLS tests in the current suite use mocked transport. Real DNS pinning, DNS rebinding, and real TLS handshake verification remain deferred technical debt.
+- Node.js evidence must stay split: the source minimum is 18; the automated suite passed on Node 20.20.2, 22.24.0, 24.11.1, and 24.24.0; Node 18.20.8 `npm ci` passed and `npm test` stopped because `--experimental-test-module-mocks` is unsupported; Node 18 production CLI behavior was not separately tested.
+- `README.md` records the listing as published and approved. `SKILL.md` has been aligned to that listing status.
+- Open Product Owner decisions remain: Node.js support policy, HTTP 300 classification, license selection, package version/release policy, and scheduling of real DNS/TLS integration testing.
+
+V1.1 Closeout is accepted. V2.0 and later releases are not authorized until separately approved.
+
 ---
+
+## Historical Sprint 0 planning record
+
+Sections 1 through 19 below are the original Sprint 0 planning record from 19 December 2026 at `94024d7`. They are preserved as a historical record. Statements in those sections about a clean working tree, absent tests, absent `package.json`, and proposed Sprint 1 describe that earlier inspection. They are not the current repository state. Current status is recorded in the addendum above.
 
 ## 1. Executive Summary
 
@@ -640,7 +660,7 @@ AI must not autonomously execute destructive requests, expose secrets, or modify
 | US-09.1.2 | Extract modules only when tests or V2.0 features need a boundary | P1 | M | No rewrite. |
 | US-09.1.3 | Define optional Security and AI module interfaces | P2 | M | Core contract validation must run without them. |
 | US-09.1.4 | Correct documentation inconsistencies after Product Owner approval | P2 | S | Includes `SKILL.md` publication wording and license, if decided. |
-| BUG-09.1 | `SKILL.md` still says Agensi has not approved the Skill | P2 | XS | Documentation defect relative to `README.md`. Confirm marketplace state before editing. |
+| BUG-09.1 | `SKILL.md` still says Agensi has not approved the Skill | P2 | XS | Historical Sprint 0 finding. Current `SKILL.md` now states that the listing is published and passed Agensi review. |
 
 ### Prioritized V1.1 backlog
 
