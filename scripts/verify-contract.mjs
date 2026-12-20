@@ -71,6 +71,9 @@ const TLS_FAILURE_CODES = new Set([
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
+const DRAFT_2019_09 = "https://json-schema.org/draft/2019-09/schema";
+const DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
+const ADMITTED_DRAFTS = new Set([DRAFT_07, DRAFT_2019_09, DRAFT_2020_12]);
 const SENSITIVE_QUERY_KEYS = new Set([
   "api_key", "apikey", "api-key", "x-api-key", "key", "access_token", "token",
   "password", "passwd", "pwd", "secret", "auth", "authorization", "bearer",
@@ -223,13 +226,26 @@ function loadAjv() {
     const require = createRequire(packageJson);
     const resolvedReal = fs.realpathSync(require.resolve("ajv"));
     if (!contained(ajvReal, resolvedReal)) return dependencyFailure("AJV_PATH");
+    const resolved2019 = fs.realpathSync(require.resolve("ajv/dist/2019"));
+    const resolved2020 = fs.realpathSync(require.resolve("ajv/dist/2020"));
+    if (!contained(ajvReal, resolved2019) || !contained(ajvReal, resolved2020)) {
+      return dependencyFailure("AJV_PATH");
+    }
     const loadedVersion = require("ajv/package.json").version;
     if (loadedVersion !== REQUIRED_AJV_VERSION) {
       return { ok: false, code: "AJV_VERSION", message: MESSAGES.AJV_VERSION, version: loadedVersion, resolved: resolvedReal };
     }
+    const Ajv = require("ajv");
+    const Ajv2019 = require("ajv/dist/2019");
+    const Ajv2020 = require("ajv/dist/2020");
+    if (typeof Ajv !== "function" || typeof Ajv2019 !== "function" || typeof Ajv2020 !== "function") {
+      return dependencyFailure("AJV_MISSING");
+    }
     return {
       ok: true,
-      Ajv: require("ajv"),
+      Ajv,
+      Ajv2019,
+      Ajv2020,
       version: loadedVersion,
       resolved: resolvedReal,
       realpath: resolvedReal,
@@ -266,7 +282,13 @@ function failedSchema(status, code, draft) {
   };
 }
 
-function prepareSchema(schemaPath, Ajv) {
+function compilerForDraft(draft, loaded) {
+  if (draft === DRAFT_2019_09) return loaded.Ajv2019;
+  if (draft === DRAFT_2020_12) return loaded.Ajv2020;
+  return loaded.Ajv;
+}
+
+function prepareSchema(schemaPath, loaded) {
   let text;
   try {
     const stat = fs.statSync(schemaPath);
@@ -290,7 +312,7 @@ function prepareSchema(schemaPath, Ajv) {
   if (!declared) {
     draft = DRAFT_07;
     warnings.push({ code: "DRAFT_NOT_DECLARED", message: "The schema does not declare a draft. draft-07 is assumed." });
-  } else if (declared !== DRAFT_07) {
+  } else if (!ADMITTED_DRAFTS.has(declared)) {
     return { ...failedSchema("UNSUPPORTED", "UNSUPPORTED_DRAFT", draft), warnings };
   }
   if (hasExternalRef(schema, new Set(), 0)) {
@@ -298,7 +320,8 @@ function prepareSchema(schemaPath, Ajv) {
   }
   const before = JSON.stringify(schema);
   try {
-    const ajv = new Ajv({ strict: true, allErrors: true });
+    const Compiler = compilerForDraft(draft, loaded);
+    const ajv = new Compiler({ strict: true, allErrors: true });
     const validate = ajv.compile(structuredClone(schema));
     if (JSON.stringify(schema) !== before) return failedSchema("INVALID", "AJV_COMPILE", draft);
     return {
@@ -669,7 +692,7 @@ export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
       url,
     });
   }
-  const contract = prepareSchema(schemaPath, loaded.Ajv);
+  const contract = prepareSchema(schemaPath, loaded);
   if (contract.status !== "READY") {
     return baseResult({
       loaded,

@@ -43,13 +43,14 @@ describe("schema validation", () => {
 
   test("NOT_RUN for an unsupported $schema draft", async () => {
     const schemaPath = writeSchema(makeTempDir(), {
-      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $schema: "https://example.invalid/unsupported-draft",
       type: "object",
     });
     const result = await verifyContract({ url: PUBLIC_URL, schemaPath });
     assert.equal(result.status, "NOT_RUN");
     assert.equal(result.networkAttempted, false);
     assert.equal(result.errors[0].code, "UNSUPPORTED_DRAFT");
+    assert.equal(transport.dnsLookupCount, 0);
     assert.equal(transport.requestCount, 0);
   });
 
@@ -111,5 +112,161 @@ describe("schema validation", () => {
     assert.equal(result.status, "NOT_RUN");
     assert.equal(result.errors[0].code, "SCHEMA_NOT_OBJECT");
     assert.equal(transport.requestCount, 0);
+  });
+});
+
+const DRAFT_07_URI = "http://json-schema.org/draft-07/schema#";
+const DRAFT_2019_URI = "https://json-schema.org/draft/2019-09/schema";
+const DRAFT_2020_URI = "https://json-schema.org/draft/2020-12/schema";
+
+function objectSchema(extra = {}) {
+  return {
+    type: "object",
+    required: ["id"],
+    properties: { id: { type: "integer" } },
+    ...extra,
+  };
+}
+
+function assertNoNetwork(result) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.networkAttempted, false);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+}
+
+async function verifySchema(schema) {
+  const schemaPath = writeSchema(makeTempDir(), schema);
+  return verifyContract({ url: PUBLIC_URL, schemaPath });
+}
+
+describe("E1-BL-01 exact $schema URI admission", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-E-01 omitted, empty, invalid, and non-string $schema fall back to draft-07", async () => {
+    const omitted = await verifySchema(objectSchema());
+    assert.equal(omitted.status, "PASS");
+    assert.equal(omitted.contract.draft, DRAFT_07_URI);
+    assert.equal(omitted.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
+
+    transport.reset();
+    const empty = await verifySchema(objectSchema({ $schema: "" }));
+    assert.equal(empty.status, "PASS");
+    assert.equal(empty.contract.draft, DRAFT_07_URI);
+    assert.equal(empty.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
+
+    transport.reset();
+    const nonString = await verifySchema(objectSchema({ $schema: 7 }));
+    assert.equal(nonString.contract.draft, DRAFT_07_URI);
+    assert.equal(nonString.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
+    assert.notEqual(nonString.errors[0]?.code, "UNSUPPORTED_DRAFT");
+    assert.equal(nonString.status, "NOT_RUN");
+    assert.equal(nonString.errors[0].code, "AJV_COMPILE");
+    assert.equal(nonString.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+
+    transport.reset();
+    const invalid = await verifySchema(objectSchema({ $schema: { uri: DRAFT_2020_URI } }));
+    assert.equal(invalid.contract.draft, DRAFT_07_URI);
+    assert.equal(invalid.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
+    assert.notEqual(invalid.errors[0]?.code, "UNSUPPORTED_DRAFT");
+    assert.equal(invalid.status, "NOT_RUN");
+    assert.equal(invalid.errors[0].code, "AJV_COMPILE");
+    assert.equal(invalid.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+  });
+
+  test("T-E-02 exact official draft-07 URI is admitted", async () => {
+    const result = await verifySchema(objectSchema({ $schema: DRAFT_07_URI }));
+    assert.equal(result.status, "PASS");
+    assert.equal(result.contract.status, "READY");
+    assert.equal(result.contract.draft, DRAFT_07_URI);
+    assert.deepEqual(result.contract.warnings, []);
+  });
+
+  test("T-E-03 exact official draft-2019-09 URI is admitted and compiles", async () => {
+    const result = await verifySchema(objectSchema({ $schema: DRAFT_2019_URI }));
+    assert.equal(result.status, "PASS");
+    assert.equal(result.contract.status, "READY");
+    assert.equal(result.contract.draft, DRAFT_2019_URI);
+  });
+
+  test("T-E-04 exact official draft-2020-12 URI is admitted and compiles", async () => {
+    const result = await verifySchema(objectSchema({ $schema: DRAFT_2020_URI }));
+    assert.equal(result.status, "PASS");
+    assert.equal(result.contract.status, "READY");
+    assert.equal(result.contract.draft, DRAFT_2020_URI);
+  });
+
+  test("T-E-05 URI matching is exact and near-matches are rejected", async () => {
+    const admitted = await verifySchema(objectSchema({ $schema: DRAFT_2020_URI }));
+    assert.equal(admitted.contract.status, "READY");
+
+    transport.reset();
+    const nearMatch = await verifySchema(objectSchema({
+      $schema: "https://json-schema.org/draft/2020-12/schema/",
+    }));
+    assertNoNetwork(nearMatch);
+    assert.equal(nearMatch.errors[0].code, "UNSUPPORTED_DRAFT");
+  });
+
+  test("T-E-06 unsupported non-empty string URI produces NOT_RUN / UNSUPPORTED_DRAFT", async () => {
+    const result = await verifySchema(objectSchema({
+      $schema: "https://json-schema.org/draft/2019-09/schema#",
+    }));
+    assert.equal(result.status, "NOT_RUN");
+    assert.equal(result.errors[0].code, "UNSUPPORTED_DRAFT");
+    assert.equal(result.contract.warnings.some((warning) => warning.code === "DRAFT_NOT_DECLARED"), false);
+    assert.equal(result.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+  });
+
+  test("T-E-07 HTTP, case, alias, and trailing-# variants are rejected", async () => {
+    const variants = [
+      "http://json-schema.org/draft/2019-09/schema",
+      "http://json-schema.org/draft/2020-12/schema",
+      "HTTP://json-schema.org/draft-07/schema#",
+      "https://JSON-SCHEMA.org/draft/2019-09/schema",
+      "https://json-schema.org/draft/2020-12/SCHEMA",
+      "draft-07",
+      "draft-2019-09",
+      "2020-12",
+      "https://json-schema.org/draft/2019-09/schema#",
+      "https://json-schema.org/draft/2020-12/schema#",
+    ];
+    for (const uri of variants) {
+      transport.reset();
+      const result = await verifySchema(objectSchema({ $schema: uri }));
+      assert.equal(result.status, "NOT_RUN", uri);
+      assert.equal(result.errors[0].code, "UNSUPPORTED_DRAFT", uri);
+      assert.equal(result.networkAttempted, false, uri);
+      assert.equal(transport.dnsLookupCount, 0, uri);
+      assert.equal(transport.requestCount, 0, uri);
+    }
+  });
+
+  test("T-E-08 unsupported drafts fail before DNS and HTTP", async () => {
+    const result = await verifySchema(objectSchema({
+      $schema: "http://json-schema.org/draft-07/schema",
+    }));
+    assertNoNetwork(result);
+    assert.equal(result.errors[0].code, "UNSUPPORTED_DRAFT");
+  });
+
+  test("T-E-09 existing draft-07 validation behavior is preserved", async () => {
+    const valid = await verifySchema(DRAFT_07_SCHEMA);
+    assert.equal(valid.status, "PASS");
+    assert.equal(valid.contract.draft, DRAFT_07_URI);
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":false}');
+    const mismatch = await verifySchema(DRAFT_07_SCHEMA);
+    assert.equal(mismatch.status, "FAIL");
+    assert.equal(mismatch.errors[0].code, "SCHEMA");
   });
 });
