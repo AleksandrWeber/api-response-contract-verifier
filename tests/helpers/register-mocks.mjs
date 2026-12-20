@@ -11,6 +11,18 @@ import { mock } from "node:test";
 
 const PUBLIC_ADDRESS = { address: "8.8.8.8", family: 4 };
 
+function rawHeadersFromMap(headers) {
+  const raw = [];
+  for (const [name, value] of Object.entries(headers || {})) {
+    if (Array.isArray(value)) {
+      for (const item of value) raw.push(name, String(item));
+    } else if (value !== undefined) {
+      raw.push(name, String(value));
+    }
+  }
+  return raw;
+}
+
 function defaultLookup(hostname) {
   if (hostname === "missing.example") {
     const error = new Error("getaddrinfo ENOTFOUND missing.example");
@@ -31,6 +43,7 @@ export const transport = {
   scenario: "pass",
   status: 200,
   headers: { "content-type": "application/json" },
+  rawHeaders: null,
   body: Buffer.from('{"id":1}'),
   complete: true,
   errorCode: null,
@@ -47,6 +60,7 @@ export const transport = {
     this.scenario = "pass";
     this.status = 200;
     this.headers = { "content-type": "application/json" };
+    this.rawHeaders = null;
     this.body = Buffer.from('{"id":1}');
     this.complete = true;
     this.errorCode = null;
@@ -142,6 +156,9 @@ mock.module("node:https", {
         const res = new EventEmitter();
         res.statusCode = transport.status;
         res.headers = transport.headers;
+        res.rawHeaders = Array.isArray(transport.rawHeaders)
+          ? transport.rawHeaders.slice()
+          : rawHeadersFromMap(transport.headers);
         res.complete = transport.complete;
         res.destroy = () => {};
 

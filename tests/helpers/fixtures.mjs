@@ -40,10 +40,44 @@ export function writeSchema(directory, contents, filename = "contract.schema.jso
   return schemaPath;
 }
 
+export function removeLeftoverConfigFiles(directory = ROOT) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(directory);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.toLowerCase() === "verify-contract.config.json") {
+      fs.rmSync(path.join(directory, entry), { recursive: true, force: true });
+    }
+  }
+}
+
 export function prepareProjectCwd() {
   ensureProjectAjv();
   process.chdir(ROOT);
+  removeLeftoverConfigFiles(ROOT);
   transport.reset();
+}
+
+export function prepareIsolatedProjectCwd() {
+  ensureProjectAjv();
+  const directory = makeTempDir("api-rcv-cwd-");
+  fs.writeFileSync(path.join(directory, "package.json"), fs.readFileSync(path.join(ROOT, "package.json")));
+  fs.cpSync(path.join(ROOT, "node_modules"), path.join(directory, "node_modules"), { recursive: true });
+  process.chdir(directory);
+  transport.reset();
+  return directory;
+}
+
+export function writeConfig(directory, contents, filename = "verify-contract.config.json") {
+  const configPath = path.join(directory, filename);
+  const payload = Buffer.isBuffer(contents)
+    ? contents
+    : Buffer.from(typeof contents === "string" ? contents : JSON.stringify(contents));
+  fs.writeFileSync(configPath, payload);
+  return configPath;
 }
 
 export function runCli({
