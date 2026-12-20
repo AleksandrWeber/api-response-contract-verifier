@@ -9,7 +9,24 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_RESPONSE_BYTES = 1048576;
 const MAX_SCHEMA_BYTES = 1048576;
+const MAX_CONFIG_BYTES = 65536;
+const CONFIG_FILENAME = "verify-contract.config.json";
 const REQUIRED_AJV_VERSION = "8.20.0";
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const ALLOWED_CONFIG_FIELDS = new Set(["expectedStatus", "responseHeaders"]);
+const PROHIBITED_EXPECTED_STATUSES = new Set([300, 301, 302, 303, 307, 308]);
+const SENSITIVE_RESPONSE_HEADERS = Object.freeze([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+  "www-authenticate",
+  "proxy-authenticate",
+  "x-api-key",
+  "api-key",
+  "x-auth-token",
+  "x-csrf-token",
+]);
 
 const MESSAGES = Object.freeze({
   INVALID_URL: "The URL is not valid.",
@@ -26,8 +43,8 @@ const MESSAGES = Object.freeze({
   AJV_MISSING: "ajv@8.20.0 is not installed in this project's node_modules. Install it with: npm install ajv@8.20.0",
   AJV_VERSION: "Installed ajv is not 8.20.0. Install ajv@8.20.0 in the project root: npm install ajv@8.20.0",
   AJV_PATH: "AJV must be installed in this project's own node_modules. A copy from another directory cannot be used. Install it with: npm install ajv@8.20.0",
-  HTTP_STATUS: "The HTTP status is not 200.",
   CONTENT_TYPE: "The Content-Type is not application/json.",
+  CONFIG_INVALID: "The configuration file is not valid.",
   INVALID_JSON: "The response body is not valid JSON.",
   FILE_READ: "The schema file could not be read.",
   INVALID_SCHEMA_JSON: "The schema file is not valid JSON.",
@@ -367,6 +384,135 @@ function headerValue(value) {
   return typeof value === "string" ? value : "";
 }
 
+function httpStatusMessage(actualStatus, expectedStatus) {
+  return `The HTTP status is ${actualStatus}; the expected status is ${expectedStatus}.`;
+}
+
+function configFailure() {
+  return { ok: false, code: "CONFIG_INVALID", message: MESSAGES.CONFIG_INVALID };
+}
+
+function collectRawHeaderValues(rawHeaders, configuredName) {
+  const wanted = String(configuredName).toLowerCase();
+  const values = [];
+  if (!Array.isArray(rawHeaders)) return values;
+  for (let index = 0; index < rawHeaders.length; index += 2) {
+    const name = rawHeaders[index];
+    if (typeof name === "string" && name.toLowerCase() === wanted) {
+      const value = rawHeaders[index + 1];
+      values.push(typeof value === "string" ? value : "");
+    }
+  }
+  return values;
+}
+
+function headerAssertionError(name, category) {
+  if (category === "missing") {
+    return { code: "RESPONSE_HEADER", message: `Response header ${name} is missing.` };
+  }
+  if (category === "multi") {
+    return { code: "RESPONSE_HEADER", message: `Response header ${name} has multiple values.` };
+  }
+  return { code: "RESPONSE_HEADER", message: `Response header ${name} does not match expected value.` };
+}
+
+function evaluateHeaderAssertions(rawHeaders, assertions) {
+  const errors = [];
+  for (const assertion of assertions) {
+    const values = collectRawHeaderValues(rawHeaders, assertion.name);
+    if (values.length === 0) {
+      errors.push(headerAssertionError(assertion.name, "missing"));
+      continue;
+    }
+    if (values.length === 1) {
+      if (values[0] !== assertion.value) errors.push(headerAssertionError(assertion.name, "mismatch"));
+      continue;
+    }
+    if (assertion.name.toLowerCase() === "set-cookie") {
+      if (!values.some((value) => value === assertion.value)) {
+        errors.push(headerAssertionError(assertion.name, "mismatch"));
+      }
+      continue;
+    }
+    errors.push(headerAssertionError(assertion.name, "multi"));
+  }
+  return errors;
+}
+
+function findCaseMismatchedConfigName(cwd) {
+  let entries;
+  try {
+    entries = fs.readdirSync(cwd);
+  } catch {
+    return null;
+  }
+  const expected = CONFIG_FILENAME.toLowerCase();
+  return entries.find((entry) => entry.toLowerCase() === expected && entry !== CONFIG_FILENAME) || null;
+}
+
+function admitConfigDocument(document) {
+  if (!document || typeof document !== "object" || Array.isArray(document)) return configFailure();
+  for (const key of Object.keys(document)) {
+    if (!ALLOWED_CONFIG_FIELDS.has(key)) return configFailure();
+  }
+  let expectedStatus = 200;
+  if (Object.prototype.hasOwnProperty.call(document, "expectedStatus")) {
+    const value = document.expectedStatus;
+    if (!Number.isInteger(value) || value < 200 || value > 599 || PROHIBITED_EXPECTED_STATUSES.has(value)) {
+      return configFailure();
+    }
+    expectedStatus = value;
+  }
+  let responseHeaders = [];
+  if (Object.prototype.hasOwnProperty.call(document, "responseHeaders")) {
+    const entries = document.responseHeaders;
+    if (!Array.isArray(entries)) return configFailure();
+    const seen = new Set();
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return configFailure();
+      const keys = Object.keys(entry);
+      if (keys.length !== 2 || !keys.includes("name") || !keys.includes("value")) return configFailure();
+      if (typeof entry.name !== "string" || typeof entry.value !== "string") return configFailure();
+      if (entry.name.length === 0 || entry.value.length === 0) return configFailure();
+      const normalized = entry.name.toLowerCase();
+      if (seen.has(normalized)) return configFailure();
+      seen.add(normalized);
+      responseHeaders.push({ name: entry.name, value: entry.value });
+    }
+  }
+  return { ok: true, expectedStatus, responseHeaders };
+}
+
+function loadRuntimeConfig(cwd = process.cwd()) {
+  const configPath = path.join(cwd, CONFIG_FILENAME);
+  let stat;
+  try {
+    stat = fs.lstatSync(configPath);
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      if (findCaseMismatchedConfigName(cwd)) return configFailure();
+      return { ok: true, expectedStatus: 200, responseHeaders: [] };
+    }
+    return configFailure();
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_CONFIG_BYTES) return configFailure();
+  let bytes;
+  try {
+    bytes = fs.readFileSync(configPath);
+  } catch {
+    return configFailure();
+  }
+  if (bytes.length > MAX_CONFIG_BYTES) return configFailure();
+  if (bytes.length >= 3 && bytes.subarray(0, 3).equals(UTF8_BOM)) return configFailure();
+  let document;
+  try {
+    document = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return configFailure();
+  }
+  return admitConfigDocument(document);
+}
+
 function mediaType(value) {
   return headerValue(value).split(";")[0].trim().toLowerCase();
 }
@@ -448,6 +594,7 @@ function safeGet({ target, timeoutMs, maxBytes }) {
           ok: true,
           status: res.statusCode || 0,
           contentType: headerValue(res.headers["content-type"]),
+          rawHeaders: Array.isArray(res.rawHeaders) ? res.rawHeaders.slice() : [],
           body: Buffer.concat(chunks),
         });
       });
@@ -535,6 +682,19 @@ export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
       url,
     });
   }
+  const runtimeConfig = loadRuntimeConfig();
+  if (!runtimeConfig.ok) {
+    return baseResult({
+      loaded,
+      contract,
+      status: "NOT_RUN",
+      networkAttempted: false,
+      http: null,
+      validation: null,
+      errors: [{ code: runtimeConfig.code, message: runtimeConfig.message }],
+      url,
+    });
+  }
   const target = await evaluateTarget(url, timeout);
   if (!target.ok) {
     return baseResult({
@@ -561,11 +721,38 @@ export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
       url,
     });
   }
-  const httpErrors = [];
-  if (response.status !== 200) httpErrors.push(schemaError("HTTP_STATUS"));
-  if (mediaType(response.contentType) !== "application/json") httpErrors.push(schemaError("CONTENT_TYPE"));
-  const http = { status: response.status, contentType: response.contentType, errors: httpErrors };
-  if (httpErrors.length > 0) {
+  if (response.status !== runtimeConfig.expectedStatus) {
+    const httpErrors = [{
+      code: "HTTP_STATUS",
+      message: httpStatusMessage(response.status, runtimeConfig.expectedStatus),
+    }];
+    return baseResult({
+      loaded,
+      contract,
+      status: "FAIL",
+      networkAttempted: true,
+      http: { status: response.status, contentType: response.contentType, errors: httpErrors },
+      validation: null,
+      errors: httpErrors,
+      url,
+    });
+  }
+  if (mediaType(response.contentType) !== "application/json") {
+    const httpErrors = [schemaError("CONTENT_TYPE")];
+    return baseResult({
+      loaded,
+      contract,
+      status: "FAIL",
+      networkAttempted: true,
+      http: { status: response.status, contentType: response.contentType, errors: httpErrors },
+      validation: null,
+      errors: httpErrors,
+      url,
+    });
+  }
+  const headerErrors = evaluateHeaderAssertions(response.rawHeaders, runtimeConfig.responseHeaders);
+  const http = { status: response.status, contentType: response.contentType, errors: headerErrors };
+  if (headerErrors.length > 0) {
     return baseResult({
       loaded,
       contract,
@@ -573,7 +760,7 @@ export async function verifyContract({ url, schemaPath, timeoutMs, maxBytes }) {
       networkAttempted: true,
       http,
       validation: null,
-      errors: httpErrors,
+      errors: headerErrors,
       url,
     });
   }

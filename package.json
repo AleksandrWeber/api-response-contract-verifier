@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Test harness for API Response Contract Verifier. Runtime AJV remains a buyer-project dependency.",
   "scripts": {
-    "test": "node --experimental-test-module-mocks --import ./tests/helpers/register-mocks.mjs --test --test-concurrency=1 tests/classification.test.mjs tests/cli.test.mjs tests/network.test.mjs tests/preflight.test.mjs tests/reporting.test.mjs tests/response.test.mjs tests/schema.test.mjs tests/ssrf-matrix.test.mjs tests/dns-pinning.test.mjs tests/tls-verification.test.mjs tests/redirect-matrix.test.mjs tests/size-boundary.test.mjs tests/redaction-regression.test.mjs tests/deep-external-ref.test.mjs"
+    "test": "node --experimental-test-module-mocks --import ./tests/helpers/register-mocks.mjs --test --test-concurrency=1 tests/classification.test.mjs tests/cli.test.mjs tests/network.test.mjs tests/preflight.test.mjs tests/reporting.test.mjs tests/response.test.mjs tests/schema.test.mjs tests/ssrf-matrix.test.mjs tests/dns-pinning.test.mjs tests/tls-verification.test.mjs tests/redirect-matrix.test.mjs tests/size-boundary.test.mjs tests/redaction-regression.test.mjs tests/deep-external-ref.test.mjs tests/increment-c-config.test.mjs tests/increment-c-status.test.mjs tests/increment-c-headers.test.mjs"
   },
   "devDependencies": {
     "ajv": "8.20.0"
