@@ -1151,3 +1151,254 @@ describe("E1-M1 deep schema serialization guard", () => {
     assert.equal(result.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
   });
 });
+
+const BL05_DRAFTS = [
+  ["Draft-07", DRAFT_07_URI],
+  ["Draft 2019-09", DRAFT_2019_URI],
+  ["Draft 2020-12", DRAFT_2020_URI],
+];
+const TARGET_API_HOST = "api.example.com";
+
+function localDefsRefSchema(uri) {
+  return {
+    $schema: uri,
+    $defs: {
+      id: { type: "integer" },
+    },
+    type: "object",
+    required: ["id"],
+    properties: {
+      id: { $ref: "#/$defs/id" },
+    },
+  };
+}
+
+function nestNotSchema(schema, wraps) {
+  let nested = schema;
+  for (let index = 0; index < wraps; index += 1) {
+    nested = { not: nested };
+  }
+  return nested;
+}
+
+function schemaWithWalkDepthRef(uri, ref, depth) {
+  return {
+    $schema: uri,
+    $defs: {
+      leaf: { type: "integer" },
+    },
+    type: "object",
+    required: ["id"],
+    properties: {
+      id: { type: "integer" },
+      extra: nestNotSchema({ $ref: ref }, depth - 2),
+    },
+  };
+}
+
+function assertBl05PreflightIsolation(result, code, contractStatus) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.contract.status, contractStatus);
+  assert.equal(result.errors[0].code, code);
+  assert.equal(result.networkAttempted, false);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+}
+
+function assertTargetApiTrafficOnly(result, label) {
+  assert.equal(result.status, "PASS", label);
+  assert.equal(result.contract.status, "READY", label);
+  assert.equal(result.networkAttempted, true, label);
+  assert.equal(transport.dnsLookupCount > 0, true, label);
+  assert.equal(transport.requestCount > 0, true, label);
+  assert.equal(transport.lastOptions?.hostname, TARGET_API_HOST, label);
+}
+
+describe("E1-BL-05 local $ref compatibility", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-E-66 Draft-07 local $ref to $defs resolves and a matching response PASSes", async () => {
+    transport.body = Buffer.from('{"id":1}');
+    const result = await verifySchema(localDefsRefSchema(DRAFT_07_URI));
+    assertTargetApiTrafficOnly(result, "Draft-07");
+    assert.equal(result.contract.draft, DRAFT_07_URI);
+  });
+
+  test("T-E-67 Draft 2019-09 and Draft 2020-12 local $ref to $defs resolve without $anchor", async () => {
+    for (const [label, uri] of BL05_DRAFTS.slice(1)) {
+      transport.reset();
+      transport.body = Buffer.from('{"id":1}');
+      const schema = localDefsRefSchema(uri);
+      assert.equal(Object.hasOwn(schema, "$anchor"), false, label);
+      const result = await verifySchema(schema);
+      assertTargetApiTrafficOnly(result, label);
+      assert.equal(result.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-68 local $ref preflight stays isolated and successful verification may contact the target API", async () => {
+    for (const [label, uri] of BL05_DRAFTS) {
+      transport.reset();
+      const unresolved = await verifySchema({
+        $schema: uri,
+        $ref: "#/$defs/missing",
+      });
+      assertBl05PreflightIsolation(unresolved, "UNRESOLVED_REF", "INVALID");
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1}');
+      const success = await verifySchema(localDefsRefSchema(uri));
+      assertTargetApiTrafficOnly(success, label);
+      assert.equal(success.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-69 unresolved local $ref is NOT_RUN / UNRESOLVED_REF before DNS and HTTP", async () => {
+    for (const [label, uri] of BL05_DRAFTS) {
+      transport.reset();
+      const result = await verifySchema({
+        $schema: uri,
+        $ref: "#/$defs/missing",
+      });
+      assertBl05PreflightIsolation(result, "UNRESOLVED_REF", "INVALID");
+      assert.equal(result.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-70 file-form $ref remains fail-closed and does not load other.json", async () => {
+    for (const [label, uri] of BL05_DRAFTS) {
+      const directory = makeTempDir();
+      const otherPath = writeSchema(directory, {
+        $schema: uri,
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "integer" } },
+      }, FILE_FORM_REF);
+      const schemaPath = writeSchema(directory, {
+        $schema: uri,
+        $ref: FILE_FORM_REF,
+      });
+      const otherBefore = fs.readFileSync(otherPath, "utf8");
+      transport.reset();
+      const { result, reads } = await verifyWithReadSpy(schemaPath);
+      assertExternalRefIsolation(result);
+      assert.equal(result.contract.draft, uri, label);
+      assert.equal(fs.readFileSync(otherPath, "utf8"), otherBefore, label);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true, label);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(otherPath)), false, label);
+    }
+  });
+
+  test("T-E-71 external HTTPS $ref is EXTERNAL_REF before DNS and HTTP", async () => {
+    for (const [label, uri] of BL05_DRAFTS) {
+      transport.reset();
+      const result = await verifySchema({
+        $schema: uri,
+        $ref: EXTERNAL_HTTPS_REF,
+      });
+      assertExternalRefIsolation(result);
+      assert.equal(result.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-72 invalid or weakened reference admission paths remain fail-closed", async () => {
+    const weakenedCases = [
+      { ref: 1, code: "AJV_COMPILE", contractStatus: "INVALID" },
+      { ref: "", code: "EXTERNAL_REF", contractStatus: "UNSUPPORTED" },
+      { ref: " #/$defs/leaf", code: "EXTERNAL_REF", contractStatus: "UNSUPPORTED" },
+      { ref: "file:///tmp/other.json", code: "EXTERNAL_REF", contractStatus: "UNSUPPORTED" },
+      { ref: "http://example.com/external.schema.json", code: "EXTERNAL_REF", contractStatus: "UNSUPPORTED" },
+    ];
+
+    for (const [label, uri] of BL05_DRAFTS) {
+      for (const weakened of weakenedCases) {
+        transport.reset();
+        const result = await verifySchema({
+          $schema: uri,
+          $ref: weakened.ref,
+        });
+        assertBl05PreflightIsolation(result, weakened.code, weakened.contractStatus);
+        assert.equal(result.contract.draft, uri, label);
+      }
+    }
+  });
+
+  test("T-E-73 existing external-ref walk keeps depth 40 and local $ref at depth 41 may still succeed", async () => {
+    const source = fs.readFileSync(SCRIPT, "utf8");
+    assert.equal(source.includes("if (depth > 40 || seen.has(value)) return false;"), true);
+    assert.equal(source.includes("function hasExternalRef(value, seen, depth)"), true);
+
+    for (const [label, uri] of BL05_DRAFTS) {
+      transport.reset();
+      const externalAt40 = await verifySchema(
+        schemaWithWalkDepthRef(uri, EXTERNAL_HTTPS_REF, 40),
+      );
+      assertExternalRefIsolation(externalAt40);
+      assert.equal(externalAt40.contract.draft, uri, label);
+
+      transport.reset();
+      const externalAt41 = await verifySchema(
+        schemaWithWalkDepthRef(uri, EXTERNAL_HTTPS_REF, 41),
+      );
+      assert.equal(externalAt41.status, "NOT_RUN", label);
+      assert.equal(externalAt41.networkAttempted, false, label);
+      assert.equal(transport.dnsLookupCount, 0, label);
+      assert.equal(transport.requestCount, 0, label);
+      assert.equal(["UNRESOLVED_REF", "AJV_COMPILE"].includes(externalAt41.errors[0].code), true, label);
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1}');
+      const localAt41 = await verifySchema(
+        schemaWithWalkDepthRef(uri, "#/$defs/leaf", 41),
+      );
+      assertTargetApiTrafficOnly(localAt41, label);
+      assert.equal(localAt41.contract.draft, uri, label);
+    }
+  });
+
+  test("T-E-74 compilation stays synchronous and local schema processing does not fetch a remote schema", async () => {
+    const source = fs.readFileSync(SCRIPT, "utf8");
+    assert.equal(source.includes("compileAsync"), false);
+    assert.equal(source.includes("loadSchema"), false);
+    assert.match(source, /ajv\.compile\(/);
+
+    for (const [label, uri] of BL05_DRAFTS) {
+      const directory = makeTempDir();
+      const schemaPath = writeSchema(directory, localDefsRefSchema(uri));
+      transport.reset();
+      const unresolved = await verifyContract({
+        url: PUBLIC_URL,
+        schemaPath: writeSchema(makeTempDir(), {
+          $schema: uri,
+          $ref: "#/$defs/missing",
+        }),
+      });
+      assertBl05PreflightIsolation(unresolved, "UNRESOLVED_REF", "INVALID");
+
+      transport.reset();
+      transport.body = Buffer.from('{"id":1}');
+      const reads = [];
+      const originalReadFileSync = fs.readFileSync;
+      fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+        reads.push(String(filePath));
+        return originalReadFileSync.call(this, filePath, ...rest);
+      };
+      try {
+        const success = await verifyContract({ url: PUBLIC_URL, schemaPath });
+        assertTargetApiTrafficOnly(success, label);
+        assert.equal(success.contract.draft, uri, label);
+        assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(schemaPath)), true, label);
+        assert.equal(reads.every((entry) => {
+          const resolved = path.resolve(entry);
+          return resolved === path.resolve(schemaPath)
+            || resolved.endsWith(`${path.sep}package.json`)
+            || resolved.includes(`${path.sep}node_modules${path.sep}ajv${path.sep}`);
+        }), true, label);
+      } finally {
+        fs.readFileSync = originalReadFileSync;
+      }
+    }
+  });
+});
