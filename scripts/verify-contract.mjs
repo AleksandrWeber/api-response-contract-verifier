@@ -466,7 +466,12 @@ function prepareSchema(schemaPath, loaded) {
   if (supportsE2Isolation(draft) && hasE2Construct(schema)) {
     return { ...failedSchema("INVALID", "AJV_COMPILE", draft), warnings };
   }
-  const before = JSON.stringify(schema);
+  let before;
+  try {
+    before = JSON.stringify(schema);
+  } catch {
+    return { ...failedSchema("INVALID", "AJV_COMPILE", draft), warnings };
+  }
   try {
     const Compiler = compilerForDraft(draft, loaded);
     const ajv = new Compiler({ strict: true, allErrors: true });

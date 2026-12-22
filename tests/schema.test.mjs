@@ -1071,3 +1071,83 @@ describe("E1-TD-01-H1 bounded schema traversal", () => {
     assert.equal(compilingResult.networkAttempted, true);
   });
 });
+
+const M1_SCHEMA_DEPTH = 8000;
+
+function nestedAnnotationSchemaText(draft, depth) {
+  const payload = `${'{"x":'.repeat(depth)}{"k":1}${"}".repeat(depth)}`;
+  return `{"$schema":${JSON.stringify(draft)},"type":"object","required":["id"],"properties":{"id":{"type":"integer"}},"examples":[${payload}],"default":${payload}}`;
+}
+
+function assertM1FailClosed(result, draft) {
+  assertCompletedWithoutNetwork(result);
+  assert.equal(result.errors[0].code, "AJV_COMPILE");
+  assert.equal(result.errors[0].message, "The schema is not compatible with the verifier.");
+  assert.equal(result.contract.status, "INVALID");
+  assert.equal(result.contract.draft, draft);
+}
+
+describe("E1-M1 deep schema serialization guard", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-M1-01 deep Draft-07 schema without E2 constructs does not throw", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_07_URI, M1_SCHEMA_DEPTH, '{"type":"string"}'),
+    );
+    assertM1FailClosed(result, DRAFT_07_URI);
+  });
+
+  test("T-M1-02 deep Draft 2019-09 schema without E2 constructs does not throw", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2019_URI, M1_SCHEMA_DEPTH, '{"type":"string"}'),
+    );
+    assertM1FailClosed(result, DRAFT_2019_URI);
+  });
+
+  test("T-M1-03 deep Draft 2020-12 schema without E2 constructs does not throw", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2020_URI, M1_SCHEMA_DEPTH, '{"type":"string"}'),
+    );
+    assertM1FailClosed(result, DRAFT_2020_URI);
+  });
+
+  test("T-M1-04 deep Draft 2020-12 nested $dynamicRef remains isolated", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2020_URI, M1_SCHEMA_DEPTH, '{"$dynamicRef":"#node"}'),
+    );
+    assertE2Isolation(result, DRAFT_2020_URI);
+  });
+
+  test("T-M1-05 deep Draft 2019-09 nested $recursiveRef remains isolated", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2019_URI, M1_SCHEMA_DEPTH, '{"$recursiveRef":"#"}'),
+    );
+    assertE2Isolation(result, DRAFT_2019_URI);
+  });
+
+  test("T-M1-06 deep Draft-07 schema with an E2-like keyword preserves Draft-07 fail-closed behavior", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_07_URI, M1_SCHEMA_DEPTH, '{"$dynamicRef":"#node"}'),
+    );
+    assertM1FailClosed(result, DRAFT_07_URI);
+  });
+
+  test("T-M1-07 deep annotation payload serialization failure is fail-closed", async () => {
+    const result = await verifyCompactSchema(
+      nestedAnnotationSchemaText(DRAFT_2020_URI, M1_SCHEMA_DEPTH),
+    );
+    assertM1FailClosed(result, DRAFT_2020_URI);
+  });
+
+  test("T-M1-08 omitted $schema on a deep schema preserves DRAFT_NOT_DECLARED", async () => {
+    let nested = '{"type":"string"}';
+    for (let index = 0; index < M1_SCHEMA_DEPTH; index += 1) {
+      nested = `{"not":${nested}}`;
+    }
+    const result = await verifyCompactSchema(nested);
+    assertM1FailClosed(result, DRAFT_07_URI);
+    assert.equal(result.contract.warnings[0].code, "DRAFT_NOT_DECLARED");
+  });
+});
