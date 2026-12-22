@@ -264,9 +264,25 @@ describe("Increment C configuration discovery and admission", () => {
   });
 
   test("T-C-03-09 existing 1 MiB schema-limit tests remain green", async () => {
-    const huge = writeSchema(makeTempDir(), `{"pad":"${"a".repeat(1048576)}"}`);
-    const result = await verifyContract({ url: PUBLIC_URL, schemaPath: huge });
-    assert.equal(result.status, "NOT_RUN");
+    const schemaJson = JSON.stringify(DRAFT_07_SCHEMA);
+    const permitted = `${schemaJson}${" ".repeat(1048576 - Buffer.byteLength(schemaJson))}`;
+    assert.equal(Buffer.byteLength(permitted), 1048576);
+    const permittedPath = writeSchema(makeTempDir(), permitted);
+    assert.equal(fs.statSync(permittedPath).size, 1048576);
+    const permittedResult = await verifyContract({ url: PUBLIC_URL, schemaPath: permittedPath });
+    assert.equal(permittedResult.errors.some((error) => error.code === "FILE_READ"), false);
+    assert.equal(permittedResult.contract?.status, "READY");
+
+    transport.reset();
+    const oversized = `${permitted} `;
+    assert.equal(Buffer.byteLength(oversized), 1048577);
+    const oversizedPath = writeSchema(makeTempDir(), oversized);
+    assert.equal(fs.statSync(oversizedPath).size, 1048577);
+    const oversizedResult = await verifyContract({ url: PUBLIC_URL, schemaPath: oversizedPath });
+    assert.equal(oversizedResult.status, "NOT_RUN");
+    assert.equal(oversizedResult.errors[0].code, "FILE_READ");
+    assert.equal(oversizedResult.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
     assert.equal(transport.requestCount, 0);
   });
 

@@ -10,6 +10,11 @@ import {
   writeSchema,
 } from "./helpers/fixtures.mjs";
 
+// These tests use mocked DNS and HTTPS transport.
+// Certificate error codes are injected through the mock.
+// The tests do not perform a live TLS handshake.
+// They do not prove live certificate verification against a real peer.
+
 const TLS_CASES = [
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
   "UNABLE_TO_GET_ISSUER_CERT",
