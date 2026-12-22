@@ -278,6 +278,91 @@ function hasExternalRef(value, seen, depth) {
   return Object.values(value).some((item) => hasExternalRef(item, seen, depth + 1));
 }
 
+const E2_CONSTRUCTS = Object.freeze([
+  "$dynamicRef",
+  "$dynamicAnchor",
+  "$recursiveRef",
+  "$recursiveAnchor",
+]);
+
+const SCHEMA_VALUE_KEYWORDS = new Set([
+  "additionalItems",
+  "additionalProperties",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "contains",
+  "propertyNames",
+  "not",
+  "if",
+  "then",
+  "else",
+  "contentSchema",
+  "items",
+]);
+
+const SCHEMA_ARRAY_KEYWORDS = new Set([
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "prefixItems",
+]);
+
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "$defs",
+  "definitions",
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "dependencies",
+]);
+
+function isSchemaObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function supportsE2Isolation(draft) {
+  return draft === DRAFT_2019_09 || draft === DRAFT_2020_12;
+}
+
+function enqueueSchema(stack, value) {
+  if (isSchemaObject(value)) stack.push(value);
+}
+
+function hasE2Construct(schema) {
+  if (!isSchemaObject(schema)) return false;
+  const seen = new Set();
+  const stack = [schema];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isSchemaObject(current) || seen.has(current)) continue;
+    seen.add(current);
+    for (const keyword of E2_CONSTRUCTS) {
+      if (Object.prototype.hasOwnProperty.call(current, keyword)) return true;
+    }
+    for (const [key, value] of Object.entries(current)) {
+      if (SCHEMA_VALUE_KEYWORDS.has(key)) {
+        if (Array.isArray(value)) {
+          for (const item of value) enqueueSchema(stack, item);
+        } else {
+          enqueueSchema(stack, value);
+        }
+        continue;
+      }
+      if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(value)) {
+        for (const item of value) enqueueSchema(stack, item);
+        continue;
+      }
+      if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
+        for (const nested of Object.values(value)) {
+          if (key === "dependencies" && Array.isArray(nested)) continue;
+          enqueueSchema(stack, nested);
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function failedSchema(status, code, draft) {
   return {
     status,
@@ -377,6 +462,9 @@ function prepareSchema(schemaPath, loaded) {
   }
   if (hasExternalRef(schema, new Set(), 0)) {
     return { ...failedSchema("UNSUPPORTED", "EXTERNAL_REF", draft), warnings };
+  }
+  if (supportsE2Isolation(draft) && hasE2Construct(schema)) {
+    return { ...failedSchema("INVALID", "AJV_COMPILE", draft), warnings };
   }
   const before = JSON.stringify(schema);
   try {

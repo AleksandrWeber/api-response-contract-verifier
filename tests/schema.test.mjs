@@ -539,7 +539,10 @@ describe("E1-BL-04 standard $anchor support", () => {
     assert.equal(source.includes("strictSchema: false"), false);
     assert.equal(source.includes("compileAsync"), false);
     assert.equal(source.includes("loadSchema"), false);
-    assert.equal(source.includes("$dynamicAnchor"), false);
+    assert.equal(source.includes('ajv.addKeyword("$dynamicAnchor")'), false);
+    assert.equal(source.includes('ajv.addKeyword("$dynamicRef")'), false);
+    assert.equal(source.includes('ajv.addKeyword("$recursiveAnchor")'), false);
+    assert.equal(source.includes('ajv.addKeyword("$recursiveRef")'), false);
 
     for (const [label, uri] of ANCHOR_DRAFTS) {
       transport.reset();
@@ -708,5 +711,363 @@ describe("E1-BL-04 standard $anchor support", () => {
         fs.readFileSync = originalReadFileSync;
       }
     }
+  });
+});
+
+function assertE2Isolation(result, draft) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.errors[0].code, "AJV_COMPILE");
+  assert.equal(result.networkAttempted, false);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+  assert.equal(result.contract.draft, draft);
+  assert.equal(result.contract.status, "INVALID");
+}
+
+describe("E1-TD-01 temporary E2 construct isolation", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-TD-01-01 $dynamicRef in an applicable Draft 2020-12 schema is isolated before network", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "#node",
+      $defs: {
+        node: { $anchor: "node", type: "string" },
+      },
+    });
+    assertE2Isolation(result, DRAFT_2020_URI);
+  });
+
+  test("T-TD-01-02 $dynamicAnchor in an applicable Draft 2020-12 schema is isolated before network", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicAnchor: "node",
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    });
+    assertE2Isolation(result, DRAFT_2020_URI);
+  });
+
+  test("T-TD-01-03 $recursiveRef in an applicable Draft 2019-09 schema is isolated before network", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2019_URI,
+      $recursiveRef: "#",
+      $recursiveAnchor: true,
+    });
+    assertE2Isolation(result, DRAFT_2019_URI);
+  });
+
+  test("T-TD-01-04 $recursiveAnchor in an applicable Draft 2019-09 schema is isolated before network", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2019_URI,
+      $recursiveAnchor: true,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+    });
+    assertE2Isolation(result, DRAFT_2019_URI);
+  });
+
+  test("T-TD-01-05 nested E2 constructs in applicable subschemas are isolated", async () => {
+    const nestedCases = [
+      ["2020 properties", DRAFT_2020_URI, {
+        $schema: DRAFT_2020_URI,
+        type: "object",
+        properties: {
+          child: { $dynamicRef: "#node" },
+        },
+      }],
+      ["2020 $defs", DRAFT_2020_URI, {
+        $schema: DRAFT_2020_URI,
+        $defs: {
+          node: { $dynamicAnchor: "node", type: "string" },
+        },
+        $ref: "#/$defs/node",
+      }],
+      ["2020 prefixItems", DRAFT_2020_URI, {
+        $schema: DRAFT_2020_URI,
+        type: "array",
+        prefixItems: [{ $dynamicRef: "#node" }],
+      }],
+      ["2020 allOf", DRAFT_2020_URI, {
+        $schema: DRAFT_2020_URI,
+        allOf: [{ type: "object" }, { $dynamicAnchor: "node" }],
+      }],
+      ["2019 items", DRAFT_2019_URI, {
+        $schema: DRAFT_2019_URI,
+        type: "array",
+        items: { $recursiveRef: "#" },
+      }],
+      ["2019 additionalProperties", DRAFT_2019_URI, {
+        $schema: DRAFT_2019_URI,
+        type: "object",
+        additionalProperties: { $recursiveAnchor: true },
+      }],
+      ["2019 dependentSchemas", DRAFT_2019_URI, {
+        $schema: DRAFT_2019_URI,
+        type: "object",
+        dependentSchemas: {
+          id: { $recursiveRef: "#" },
+        },
+      }],
+      ["2019 if/then", DRAFT_2019_URI, {
+        $schema: DRAFT_2019_URI,
+        if: { type: "object" },
+        then: { $recursiveAnchor: true },
+      }],
+    ];
+
+    for (const [label, draft, schema] of nestedCases) {
+      transport.reset();
+      const result = await verifySchema(schema);
+      assertE2Isolation(result, draft);
+      assert.equal(result.errors[0].code, "AJV_COMPILE", label);
+    }
+  });
+
+  test("T-TD-01-06 similarly named properties in non-schema payloads are not rejected", async () => {
+    const payload = {
+      $dynamicRef: "#node",
+      $dynamicAnchor: "node",
+      $recursiveRef: "#",
+      $recursiveAnchor: true,
+    };
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const withExamples = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+      examples: [payload],
+    });
+    assert.equal(withExamples.status, "PASS");
+    assert.equal(withExamples.contract.status, "READY");
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const withDefault = await verifySchema({
+      $schema: DRAFT_2019_URI,
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "integer" },
+        extra: { type: "object", default: payload },
+      },
+    });
+    assert.equal(withDefault.status, "PASS");
+    assert.equal(withDefault.contract.status, "READY");
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const withConst = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "integer" },
+        extra: { const: payload },
+      },
+    });
+    assert.equal(withConst.status, "PASS");
+    assert.equal(withConst.contract.status, "READY");
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const namedProperty = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "integer" },
+        $dynamicRef: { type: "string" },
+        $recursiveAnchor: { type: "boolean" },
+      },
+    });
+    assert.equal(namedProperty.status, "PASS");
+    assert.equal(namedProperty.contract.status, "READY");
+  });
+
+  test("T-TD-01-07 existing $anchor functionality remains operational", async () => {
+    for (const [label, uri] of ANCHOR_DRAFTS) {
+      transport.reset();
+      transport.body = Buffer.from('{"id":1,"self":{"id":2}}');
+      const result = await verifySchema(rootAnchorSchema(uri));
+      assert.equal(result.status, "PASS", label);
+      assert.equal(result.contract.status, "READY", label);
+      assert.equal(result.networkAttempted, true, label);
+    }
+  });
+
+  test("T-TD-01-08 Draft-07 behavior remains unchanged for E2 keyword names", async () => {
+    transport.reset();
+    const valid = await verifySchema(DRAFT_07_SCHEMA);
+    assert.equal(valid.status, "PASS");
+    assert.equal(valid.contract.draft, DRAFT_07_URI);
+
+    transport.reset();
+    const unknown = await verifySchema({
+      $schema: DRAFT_07_URI,
+      $dynamicRef: "#node",
+      type: "string",
+    });
+    assert.equal(unknown.status, "NOT_RUN");
+    assert.equal(unknown.errors[0].code, "AJV_COMPILE");
+    assert.equal(unknown.networkAttempted, false);
+    assert.equal(unknown.contract.draft, DRAFT_07_URI);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const draft07Examples = await verifySchema({
+      $schema: DRAFT_07_URI,
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "integer" } },
+      examples: [{ $dynamicRef: "#node", $recursiveRef: "#" }],
+    });
+    assert.equal(draft07Examples.status, "PASS");
+    assert.equal(draft07Examples.contract.draft, DRAFT_07_URI);
+  });
+
+  test("T-TD-01-09 all four rejection cases return NOT_RUN / AJV_COMPILE", async () => {
+    const cases = [
+      [DRAFT_2020_URI, { $schema: DRAFT_2020_URI, $dynamicRef: "#node" }],
+      [DRAFT_2020_URI, { $schema: DRAFT_2020_URI, $dynamicAnchor: "node", type: "string" }],
+      [DRAFT_2019_URI, { $schema: DRAFT_2019_URI, $recursiveRef: "#" }],
+      [DRAFT_2019_URI, { $schema: DRAFT_2019_URI, $recursiveAnchor: true, type: "string" }],
+    ];
+    for (const [draft, schema] of cases) {
+      transport.reset();
+      const result = await verifySchema(schema);
+      assert.equal(result.status, "NOT_RUN");
+      assert.equal(result.errors[0].code, "AJV_COMPILE");
+      assert.equal(result.contract.draft, draft);
+    }
+  });
+
+  test("T-TD-01-10 all four rejection cases prove zero DNS and HTTP", async () => {
+    const cases = [
+      { $schema: DRAFT_2020_URI, $dynamicRef: "#node" },
+      { $schema: DRAFT_2020_URI, $dynamicAnchor: "node", type: "string" },
+      { $schema: DRAFT_2019_URI, $recursiveRef: "#" },
+      { $schema: DRAFT_2019_URI, $recursiveAnchor: true, type: "string" },
+    ];
+    for (const schema of cases) {
+      transport.reset();
+      const result = await verifySchema(schema);
+      assert.equal(result.networkAttempted, false);
+      assert.equal(transport.dnsLookupCount, 0);
+      assert.equal(transport.requestCount, 0);
+    }
+  });
+
+  test("T-TD-01-11 previously crashing $dynamicRef no longer throws after network activity", async () => {
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "#node",
+      $defs: { node: { $dynamicAnchor: "node", type: "string" } },
+    });
+    assertE2Isolation(result, DRAFT_2020_URI);
+  });
+});
+
+const DEEP_SCHEMA_DEPTH = 5500;
+
+function nestedNotSchemaText(draft, depth, leafJson) {
+  let nested = leafJson;
+  for (let index = 0; index < depth; index += 1) {
+    nested = `{"not":${nested}}`;
+  }
+  return nested.replace("{", `{"$schema":${JSON.stringify(draft)},`);
+}
+
+function writeCompactSchema(contents) {
+  const schemaPath = path.join(makeTempDir(), "contract.schema.json");
+  fs.writeFileSync(schemaPath, contents);
+  return schemaPath;
+}
+
+async function verifyCompactSchema(contents) {
+  try {
+    return await verifyContract({
+      url: PUBLIC_URL,
+      schemaPath: writeCompactSchema(contents),
+    });
+  } catch (error) {
+    assert.fail(`verifier threw ${error?.name || "Error"}: ${error?.message || error}`);
+  }
+}
+
+function assertCompletedWithoutNetwork(result) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.networkAttempted, false);
+  assert.equal(transport.dnsLookupCount, 0);
+  assert.equal(transport.requestCount, 0);
+}
+
+describe("E1-TD-01-H1 bounded schema traversal", () => {
+  beforeEach(() => {
+    prepareProjectCwd();
+  });
+
+  test("T-TD-01-H1-01 deeply nested Draft 2020-12 schema without E2 keywords does not throw", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2020_URI, DEEP_SCHEMA_DEPTH, '{"type":"string"}'),
+    );
+    assertCompletedWithoutNetwork(result);
+    assert.equal(result.errors[0].code, "AJV_COMPILE");
+    assert.equal(result.contract.draft, DRAFT_2020_URI);
+    assert.equal(result.contract.status, "INVALID");
+  });
+
+  test("T-TD-01-H1-02 deeply nested Draft 2019-09 schema without E2 keywords does not throw", async () => {
+    const result = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2019_URI, DEEP_SCHEMA_DEPTH, '{"type":"string"}'),
+    );
+    assertCompletedWithoutNetwork(result);
+    assert.equal(result.errors[0].code, "AJV_COMPILE");
+    assert.equal(result.contract.draft, DRAFT_2019_URI);
+    assert.equal(result.contract.status, "INVALID");
+  });
+
+  test("T-TD-01-H1-03 deeply nested E2 keyword is still isolated", async () => {
+    transport.reset();
+    const dynamic = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2020_URI, DEEP_SCHEMA_DEPTH, '{"$dynamicRef":"#node"}'),
+    );
+    assertE2Isolation(dynamic, DRAFT_2020_URI);
+
+    transport.reset();
+    const recursive = await verifyCompactSchema(
+      nestedNotSchemaText(DRAFT_2019_URI, DEEP_SCHEMA_DEPTH, '{"$recursiveRef":"#"}'),
+    );
+    assertE2Isolation(recursive, DRAFT_2019_URI);
+  });
+
+  test("T-TD-01-H1-04 deep annotation payload with E2-like strings is not treated as a schema", async () => {
+    const e2Payload = '{"$dynamicRef":"#node","$dynamicAnchor":"node","$recursiveRef":"#","$recursiveAnchor":true}';
+    const deepSchemaWithAnnotation = nestedNotSchemaText(DRAFT_2020_URI, DEEP_SCHEMA_DEPTH, '{"type":"string"}')
+      .replace(/}$/, `,"examples":[${e2Payload}],"default":${e2Payload}}`);
+    const deepResult = await verifyCompactSchema(deepSchemaWithAnnotation);
+    assertCompletedWithoutNetwork(deepResult);
+    assert.equal(deepResult.errors[0].code, "AJV_COMPILE");
+    assert.equal(deepResult.contract.draft, DRAFT_2020_URI);
+
+    const compilingDepth = 2000;
+    const nestedPayload = `${'{"x":'.repeat(compilingDepth)}${e2Payload}${"}".repeat(compilingDepth)}`;
+    const compilingText = `{"$schema":${JSON.stringify(DRAFT_2020_URI)},"type":"object","required":["id"],"properties":{"id":{"type":"integer"}},"examples":[${nestedPayload}],"default":${nestedPayload}}`;
+    transport.reset();
+    transport.body = Buffer.from('{"id":1}');
+    const compilingResult = await verifyCompactSchema(compilingText);
+    assert.equal(compilingResult.status, "PASS");
+    assert.equal(compilingResult.contract.status, "READY");
+    assert.equal(compilingResult.contract.draft, DRAFT_2020_URI);
+    assert.equal(compilingResult.networkAttempted, true);
   });
 });
