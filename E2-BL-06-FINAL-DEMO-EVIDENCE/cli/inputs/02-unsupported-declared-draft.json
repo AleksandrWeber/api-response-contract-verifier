@@ -1,0 +1,8 @@
+{
+  "$schema": "https://example.invalid/unsupported-draft",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "integer" }
+  }
+}

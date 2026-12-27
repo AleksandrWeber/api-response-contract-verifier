@@ -1,0 +1,71 @@
+{
+  "url": "https://api.example.com/resource",
+  "results": [
+    {
+      "case": "01-2020-dynamicRef-approved.json",
+      "schemaPath": "/private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/api/inputs/01-2020-dynamicRef-approved.json",
+      "url": "https://api.example.com/resource",
+      "recognizedApproved": [
+        "$dynamicRef",
+        "$dynamicAnchor"
+      ],
+      "unapproved": [],
+      "contractStatus": "INVALID",
+      "contractDraft": "https://json-schema.org/draft/2020-12/schema",
+      "resultStatus": "NOT_RUN",
+      "errorCode": "AJV_COMPILE",
+      "networkAttempted": false,
+      "dnsLookupCount": 0,
+      "requestCount": 0
+    },
+    {
+      "case": "02-2020-recursiveRef-unapproved.json",
+      "schemaPath": "/private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/api/inputs/02-2020-recursiveRef-unapproved.json",
+      "url": "https://api.example.com/resource",
+      "recognizedApproved": [],
+      "unapproved": [
+        "$recursiveRef"
+      ],
+      "contractStatus": "INVALID",
+      "contractDraft": "https://json-schema.org/draft/2020-12/schema",
+      "resultStatus": "NOT_RUN",
+      "errorCode": "AJV_COMPILE",
+      "networkAttempted": false,
+      "dnsLookupCount": 0,
+      "requestCount": 0
+    },
+    {
+      "case": "03-2019-recursiveRef-approved.json",
+      "schemaPath": "/private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/api/inputs/03-2019-recursiveRef-approved.json",
+      "url": "https://api.example.com/resource",
+      "recognizedApproved": [
+        "$recursiveRef",
+        "$recursiveAnchor"
+      ],
+      "unapproved": [],
+      "contractStatus": "INVALID",
+      "contractDraft": "https://json-schema.org/draft/2019-09/schema",
+      "resultStatus": "NOT_RUN",
+      "errorCode": "AJV_COMPILE",
+      "networkAttempted": false,
+      "dnsLookupCount": 0,
+      "requestCount": 0
+    },
+    {
+      "case": "04-2019-dynamicRef-unapproved.json",
+      "schemaPath": "/private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/api/inputs/04-2019-dynamicRef-unapproved.json",
+      "url": "https://api.example.com/resource",
+      "recognizedApproved": [],
+      "unapproved": [
+        "$dynamicRef"
+      ],
+      "contractStatus": "INVALID",
+      "contractDraft": "https://json-schema.org/draft/2019-09/schema",
+      "resultStatus": "NOT_RUN",
+      "errorCode": "AJV_COMPILE",
+      "networkAttempted": false,
+      "dnsLookupCount": 0,
+      "requestCount": 0
+    }
+  ]
+}

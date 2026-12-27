@@ -1,0 +1,11 @@
+Request URL: https://api.example.com/resource
+HTTP method: GET
+HTTP status: 200
+Content-Type: application/json
+Contract status: READY
+Contract validation: PASS
+Validation errors: 0
+AJV version: 8.20.0
+Network attempt: yes
+PASS applies only to this response and this local contract.
+Final result: PASS
