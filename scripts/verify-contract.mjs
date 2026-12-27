@@ -328,8 +328,18 @@ function enqueueSchema(stack, value) {
   if (isSchemaObject(value)) stack.push(value);
 }
 
-function hasE2Construct(schema) {
-  if (!isSchemaObject(schema)) return false;
+const APPROVED_E2_KEYWORDS = Object.freeze({
+  [DRAFT_2020_12]: Object.freeze(["$dynamicRef", "$dynamicAnchor"]),
+  [DRAFT_2019_09]: Object.freeze(["$recursiveRef", "$recursiveAnchor"]),
+});
+
+function emptyE2Compatibility() {
+  return { recognizedApproved: [], unapproved: [] };
+}
+
+function collectE2Constructs(schema) {
+  const found = new Set();
+  if (!isSchemaObject(schema)) return found;
   const seen = new Set();
   const stack = [schema];
   while (stack.length > 0) {
@@ -337,7 +347,7 @@ function hasE2Construct(schema) {
     if (!isSchemaObject(current) || seen.has(current)) continue;
     seen.add(current);
     for (const keyword of E2_CONSTRUCTS) {
-      if (Object.prototype.hasOwnProperty.call(current, keyword)) return true;
+      if (Object.prototype.hasOwnProperty.call(current, keyword)) found.add(keyword);
     }
     for (const [key, value] of Object.entries(current)) {
       if (SCHEMA_VALUE_KEYWORDS.has(key)) {
@@ -360,10 +370,27 @@ function hasE2Construct(schema) {
       }
     }
   }
-  return false;
+  return found;
 }
 
-function failedSchema(status, code, draft) {
+function classifyE2Compatibility(draft, schema) {
+  const found = collectE2Constructs(schema);
+  const approved = new Set(APPROVED_E2_KEYWORDS[draft] || []);
+  const recognizedApproved = [];
+  const unapproved = [];
+  for (const keyword of E2_CONSTRUCTS) {
+    if (!found.has(keyword)) continue;
+    if (approved.has(keyword)) recognizedApproved.push(keyword);
+    else unapproved.push(keyword);
+  }
+  return { recognizedApproved, unapproved };
+}
+
+function hasE2Construct(schema) {
+  return collectE2Constructs(schema).size > 0;
+}
+
+function failedSchema(status, code, draft, e2Compatibility = emptyE2Compatibility()) {
   return {
     status,
     source: "explicit",
@@ -374,6 +401,7 @@ function failedSchema(status, code, draft) {
     warnings: [],
     confirmed: false,
     validate: null,
+    e2Compatibility,
   };
 }
 
@@ -463,14 +491,18 @@ function prepareSchema(schemaPath, loaded) {
   if (hasExternalRef(schema, new Set(), 0)) {
     return { ...failedSchema("UNSUPPORTED", "EXTERNAL_REF", draft), warnings };
   }
+  const e2Compatibility = classifyE2Compatibility(draft, schema);
+  if (e2Compatibility.unapproved.length > 0) {
+    return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };
+  }
   if (supportsE2Isolation(draft) && hasE2Construct(schema)) {
-    return { ...failedSchema("INVALID", "AJV_COMPILE", draft), warnings };
+    return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };
   }
   let before;
   try {
     before = JSON.stringify(schema);
   } catch {
-    return { ...failedSchema("INVALID", "AJV_COMPILE", draft), warnings };
+    return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };
   }
   try {
     const Compiler = compilerForDraft(draft, loaded);
@@ -483,7 +515,7 @@ function prepareSchema(schemaPath, loaded) {
     } else {
       validate = ajv.compile(prepared);
     }
-    if (JSON.stringify(schema) !== before) return failedSchema("INVALID", "AJV_COMPILE", draft);
+    if (JSON.stringify(schema) !== before) return failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility);
     return {
       status: "READY",
       source: "explicit",
@@ -494,10 +526,11 @@ function prepareSchema(schemaPath, loaded) {
       warnings,
       confirmed: false,
       validate,
+      e2Compatibility,
     };
   } catch (error) {
     const unresolved = error instanceof Error && /can(?:'t|not) resolve reference/i.test(error.message);
-    return { ...failedSchema("INVALID", unresolved ? "UNRESOLVED_REF" : "AJV_COMPILE", draft), warnings };
+    return { ...failedSchema("INVALID", unresolved ? "UNRESOLVED_REF" : "AJV_COMPILE", draft, e2Compatibility), warnings };
   }
 }
 
@@ -511,6 +544,7 @@ function publicContract(prepared) {
     errors: prepared.errors,
     warnings: prepared.warnings,
     confirmed: false,
+    e2Compatibility: prepared.e2Compatibility || emptyE2Compatibility(),
   };
 }
 

@@ -1,0 +1,47 @@
+date: 2026-12-27T20:35:42+0200
+cwd: /private/tmp/agensi-api-response-contract-verifier-skill
+node: v24.11.1
+url: https://api.example.com/resource
+cli_preload: /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs
+counter_observer: /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs
+
+CASE 01-draft07-fallback-valid
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/01-draft07-fallback-valid.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/01-draft07-fallback-valid.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/01-draft07-fallback-valid.counters.json
+EXIT_CODE 0
+
+CASE 02-unsupported-declared-draft
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/02-unsupported-declared-draft.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/02-unsupported-declared-draft.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/02-unsupported-declared-draft.counters.json
+EXIT_CODE 2
+
+CASE 03-unapproved-2020-recursiveRef
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/03-unapproved-2020-recursiveRef.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/03-unapproved-2020-recursiveRef.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/03-unapproved-2020-recursiveRef.counters.json
+EXIT_CODE 2
+
+CASE 04-approved-2020-dynamicRef
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/04-approved-2020-dynamicRef.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/04-approved-2020-dynamicRef.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/04-approved-2020-dynamicRef.counters.json
+EXIT_CODE 2
+
+CASE 05-draft07-fallback-dynamicRef
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/05-draft07-fallback-dynamicRef.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/05-draft07-fallback-dynamicRef.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/05-draft07-fallback-dynamicRef.counters.json
+EXIT_CODE 2
+
+CASE 06-examples-keyword-like-data
+SCHEMA /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/06-examples-keyword-like-data.json
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/cli-preload.mjs --import /tmp/e2-bl06-final-cli-api-demo/cli-counter-observer.mjs /private/tmp/agensi-api-response-contract-verifier-skill/scripts/verify-contract.mjs https://api.example.com/resource /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/inputs/06-examples-keyword-like-data.json
+COUNTER_FILE /private/tmp/agensi-api-response-contract-verifier-skill/E2-BL-06-FINAL-DEMO-EVIDENCE/cli/outputs/06-examples-keyword-like-data.counters.json
+EXIT_CODE 0
+
+CASE api-demo
+COMMAND node --experimental-test-module-mocks --import /private/tmp/agensi-api-response-contract-verifier-skill/tests/helpers/register-mocks.mjs /tmp/e2-bl06-final-cli-api-demo/run-api-demo.mjs
+EXIT_CODE 0
+

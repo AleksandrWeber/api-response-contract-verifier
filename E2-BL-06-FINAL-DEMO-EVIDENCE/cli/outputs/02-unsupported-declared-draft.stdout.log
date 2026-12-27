@@ -1,0 +1,13 @@
+Request URL: https://api.example.com/resource
+HTTP method: GET
+HTTP status: not available
+Content-Type: not available
+Contract status: UNSUPPORTED
+Contract validation: not run
+Validation errors: 0
+Error code: UNSUPPORTED_DRAFT
+Error: The schema draft is not supported.
+AJV version: 8.20.0
+Network attempt: no
+PASS applies only to this response and this local contract.
+Final result: NOT_RUN

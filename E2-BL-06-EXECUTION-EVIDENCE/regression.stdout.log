@@ -1,0 +1,128 @@
+(node:41620) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ deep external $ref regression
+  ✔ fails closed for an external $ref nested beyond depth 40 and makes no request (31.605334ms)
+✔ deep external $ref regression (31.933792ms)
+(node:41621) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ E2-BL-06 draft/keyword compatibility boundary
+  ✔ AC-E2-D02-01 Draft 2020-12 recognizes $dynamicRef and $dynamicAnchor as approved combinations (18.86225ms)
+  ✔ AC-E2-D02-01 Draft 2019-09 recognizes $recursiveRef and $recursiveAnchor as approved combinations (2.429833ms)
+  ✔ AC-E2-D02-02 unapproved E2 combinations on supported drafts return NOT_RUN / AJV_COMPILE before DNS and HTTP (2.631542ms)
+  ✔ AC-E2-D02-03 unsupported declared draft retains precedence over E2 keyword compatibility (0.661833ms)
+  ✔ AC-E2-D02-04 Draft-07 fallback remains unchanged and does not gain E2 keyword support (22.8845ms)
+  ✔ AC-E2-D02-05 keyword-like names in examples, annotations, and ordinary data remain data (34.9735ms)
+  ✔ AC-E2-D02-06 AJV strict mode remains enabled and is not the sole compatibility enforcement (5.362041ms)
+  ✔ TD-01 still blocks approved E2 execution and keeps DNS and HTTP at zero (2.498417ms)
+  ✔ AC-E2-D02-02 nested unapproved E2 keywords in schema locations are detected before DNS and HTTP (2.632375ms)
+  ✔ AC-E2-D02-05 ordinary-data keyword-like names are not classified as schema keywords (14.82375ms)
+✔ E2-BL-06 draft/keyword compatibility boundary (108.360625ms)
+(node:41622) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ preflight and production policy
+  ✔ NOT_RUN when AJV is missing from the project (1.529083ms)
+  ✔ NOT_RUN when AJV is not version 8.20.0 (1.023709ms)
+  ✔ rejects metadata hostnames before DNS (27.405792ms)
+  ✔ rejects private IPv4 literals (4.983167ms)
+  ✔ rejects non-HTTPS schemes other than http as INVALID_URL (3.741083ms)
+✔ preflight and production policy (39.1205ms)
+▶ E1-BL-02 AJV dialect compiler selection
+  ✔ T-E-10 AJV is resolved from the buyer project's installed dependencies (5.534875ms)
+  ✔ T-E-11 installed AJV version is exactly 8.20.0 (8.477375ms)
+  ✔ T-E-12 draft-07 uses the default Ajv compiler (6.235833ms)
+  ✔ T-E-13 draft-2019-09 uses the Ajv2019 compiler (11.101167ms)
+  ✔ T-E-14 draft-2020-12 uses the Ajv2020 compiler (19.39675ms)
+  ✔ T-E-15 selected compilers retain strict mode and reject unknown keywords (26.170625ms)
+  ✔ T-E-16 compiler entry points remain contained in the buyer-project AJV package (106.747834ms)
+  ✔ T-E-17 compiler selection does not fall back to another AJV version (0.849ms)
+  ✔ T-E-18 invalid compiler resolution fails closed before DNS and HTTP (3.672875ms)
+✔ E1-BL-02 AJV dialect compiler selection (188.441875ms)
+(node:41623) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ schema validation
+  ✔ accepts a valid draft-07 schema and matching response (30.238917ms)
+  ✔ FAIL on schema mismatch (4.711834ms)
+  ✔ NOT_RUN for an invalid JSON schema file (0.842542ms)
+  ✔ NOT_RUN for an unsupported $schema draft (0.685792ms)
+  ✔ NOT_RUN for an external $ref (0.782416ms)
+  ✔ NOT_RUN for an unresolved local $ref (3.764416ms)
+  ✔ accepts a local $ref and $defs (3.689666ms)
+  ✔ NOT_RUN when the schema file is missing (0.399959ms)
+  ✔ NOT_RUN when the schema document is not an object (0.729292ms)
+✔ schema validation (46.361792ms)
+▶ E1-BL-01 exact $schema URI admission
+  ✔ T-E-01 omitted, empty, invalid, and non-string $schema fall back to draft-07 (7.589167ms)
+  ✔ T-E-02 exact official draft-07 URI is admitted (3.255083ms)
+  ✔ T-E-03 exact official draft-2019-09 URI is admitted and compiles (7.902958ms)
+  ✔ T-E-04 exact official draft-2020-12 URI is admitted and compiles (7.718833ms)
+  ✔ T-E-05 URI matching is exact and near-matches are rejected (7.435458ms)
+  ✔ T-E-06 unsupported non-empty string URI produces NOT_RUN / UNSUPPORTED_DRAFT (0.694208ms)
+  ✔ T-E-07 HTTP, case, alias, and trailing-# variants are rejected (3.714792ms)
+  ✔ T-E-08 unsupported drafts fail before DNS and HTTP (0.432ms)
+  ✔ T-E-09 existing draft-07 validation behavior is preserved (5.962458ms)
+✔ E1-BL-01 exact $schema URI admission (44.877583ms)
+▶ E1-BL-03 external $ref rejection and network isolation
+  ✔ T-E-44 Draft-07 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP (0.76875ms)
+  ✔ T-E-45 Draft-2019-09 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP (0.463875ms)
+  ✔ T-E-46 Draft-2020-12 HTTPS external $ref is EXTERNAL_REF before DNS and HTTP (0.477125ms)
+  ✔ T-E-47 Draft-07 file-form $ref is EXTERNAL_REF and does not load other.json (0.599ms)
+  ✔ T-E-48 Draft-2019-09 file-form $ref is EXTERNAL_REF and does not load other.json (0.52675ms)
+  ✔ T-E-49 Draft-2020-12 file-form $ref is EXTERNAL_REF and does not load other.json (0.695375ms)
+✔ E1-BL-03 external $ref rejection and network isolation (3.61275ms)
+▶ E1-BL-04 standard $anchor support
+  ✔ T-E-19 valid root-level $anchor declaration and in-document $ref resolution (49.311792ms)
+  ✔ T-E-20 valid nested $anchor declaration and in-document $ref resolution (20.218917ms)
+  ✔ T-E-21 unresolved standard $anchor and local JSON Pointer references (15.900833ms)
+  ✔ T-E-22 strict mode, $anchor registration, and unknown-keyword rejection (8.047875ms)
+  ✔ T-E-23 standard anchor syntax, invalid values, and duplicate anchors (18.525458ms)
+  ✔ T-E-24 Draft-07 compiler and validation behavior remain unchanged (6.996417ms)
+  ✔ T-E-25 $anchor preflight isolation, target traffic, and schema-retrieval prohibition (24.931625ms)
+✔ E1-BL-04 standard $anchor support (144.0935ms)
+▶ E1-TD-01 temporary E2 construct isolation
+  ✔ T-TD-01-01 $dynamicRef in an applicable Draft 2020-12 schema is isolated before network (0.608375ms)
+  ✔ T-TD-01-02 $dynamicAnchor in an applicable Draft 2020-12 schema is isolated before network (0.426916ms)
+  ✔ T-TD-01-03 $recursiveRef in an applicable Draft 2019-09 schema is isolated before network (0.388417ms)
+  ✔ T-TD-01-04 $recursiveAnchor in an applicable Draft 2019-09 schema is isolated before network (0.4085ms)
+  ✔ T-TD-01-05 nested E2 constructs in applicable subschemas are isolated (3.251583ms)
+  ✔ T-TD-01-06 similarly named properties in non-schema payloads are not rejected (16.449ms)
+  ✔ T-TD-01-07 existing $anchor functionality remains operational (7.741833ms)
+  ✔ T-TD-01-08 Draft-07 behavior remains unchanged for E2 keyword names (4.838167ms)
+  ✔ T-TD-01-09 all four rejection cases return NOT_RUN / AJV_COMPILE (1.649583ms)
+  ✔ T-TD-01-10 all four rejection cases prove zero DNS and HTTP (1.994291ms)
+  ✔ T-TD-01-11 previously crashing $dynamicRef no longer throws after network activity (0.602167ms)
+✔ E1-TD-01 temporary E2 construct isolation (38.534208ms)
+▶ E1-TD-01-H1 bounded schema traversal
+  ✔ T-TD-01-H1-01 deeply nested Draft 2020-12 schema without E2 keywords does not throw (9.0725ms)
+  ✔ T-TD-01-H1-02 deeply nested Draft 2019-09 schema without E2 keywords does not throw (8.357958ms)
+  ✔ T-TD-01-H1-03 deeply nested E2 keyword is still isolated (5.042792ms)
+  ✔ T-TD-01-H1-04 deep annotation payload with E2-like strings is not treated as a schema (15.246709ms)
+✔ E1-TD-01-H1 bounded schema traversal (37.804958ms)
+▶ E1-M1 deep schema serialization guard
+  ✔ T-M1-01 deep Draft-07 schema without E2 constructs does not throw (8.480583ms)
+  ✔ T-M1-02 deep Draft 2019-09 schema without E2 constructs does not throw (9.80275ms)
+  ✔ T-M1-03 deep Draft 2020-12 schema without E2 constructs does not throw (9.179083ms)
+  ✔ T-M1-04 deep Draft 2020-12 nested $dynamicRef remains isolated (4.042709ms)
+  ✔ T-M1-05 deep Draft 2019-09 nested $recursiveRef remains isolated (3.454542ms)
+  ✔ T-M1-06 deep Draft-07 schema with an E2-like keyword preserves Draft-07 fail-closed behavior (2.281958ms)
+  ✔ T-M1-07 deep annotation payload serialization failure is fail-closed (7.90175ms)
+  ✔ T-M1-08 omitted $schema on a deep schema preserves DRAFT_NOT_DECLARED (8.449333ms)
+✔ E1-M1 deep schema serialization guard (53.728667ms)
+▶ E1-BL-05 local $ref compatibility
+  ✔ T-E-66 Draft-07 local $ref to $defs resolves and a matching response PASSes (2.890792ms)
+  ✔ T-E-67 Draft 2019-09 and Draft 2020-12 local $ref to $defs resolve without $anchor (8.096333ms)
+  ✔ T-E-68 local $ref preflight stays isolated and successful verification may contact the target API (19.85275ms)
+  ✔ T-E-69 unresolved local $ref is NOT_RUN / UNRESOLVED_REF before DNS and HTTP (8.935042ms)
+  ✔ T-E-70 file-form $ref remains fail-closed and does not load other.json (2.111709ms)
+  ✔ T-E-71 external HTTPS $ref is EXTERNAL_REF before DNS and HTTP (1.155375ms)
+  ✔ T-E-72 invalid or weakened reference admission paths remain fail-closed (13.546542ms)
+  ✔ T-E-73 existing external-ref walk keeps depth 40 and local $ref at depth 41 may still succeed (27.529541ms)
+  ✔ T-E-74 compilation stays synchronous and local schema processing does not fetch a remote schema (28.089625ms)
+✔ E1-BL-05 local $ref compatibility (112.428791ms)
+ℹ tests 88
+ℹ suites 12
+ℹ pass 88
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1011.067625

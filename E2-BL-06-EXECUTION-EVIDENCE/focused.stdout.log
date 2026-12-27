@@ -1,0 +1,22 @@
+(node:41576) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ E2-BL-06 draft/keyword compatibility boundary
+  ✔ AC-E2-D02-01 Draft 2020-12 recognizes $dynamicRef and $dynamicAnchor as approved combinations (33.2805ms)
+  ✔ AC-E2-D02-01 Draft 2019-09 recognizes $recursiveRef and $recursiveAnchor as approved combinations (1.148583ms)
+  ✔ AC-E2-D02-02 unapproved E2 combinations on supported drafts return NOT_RUN / AJV_COMPILE before DNS and HTTP (2.893917ms)
+  ✔ AC-E2-D02-03 unsupported declared draft retains precedence over E2 keyword compatibility (0.806333ms)
+  ✔ AC-E2-D02-04 Draft-07 fallback remains unchanged and does not gain E2 keyword support (24.492917ms)
+  ✔ AC-E2-D02-05 keyword-like names in examples, annotations, and ordinary data remain data (35.755917ms)
+  ✔ AC-E2-D02-06 AJV strict mode remains enabled and is not the sole compatibility enforcement (5.432375ms)
+  ✔ TD-01 still blocks approved E2 execution and keeps DNS and HTTP at zero (1.938417ms)
+  ✔ AC-E2-D02-02 nested unapproved E2 keywords in schema locations are detected before DNS and HTTP (3.022458ms)
+  ✔ AC-E2-D02-05 ordinary-data keyword-like names are not classified as schema keywords (15.30025ms)
+✔ E2-BL-06 draft/keyword compatibility boundary (124.650583ms)
+ℹ tests 10
+ℹ suites 1
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 167.539958
