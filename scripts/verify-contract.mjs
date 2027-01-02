@@ -324,8 +324,8 @@ function supportsE2Isolation(draft) {
   return draft === DRAFT_2019_09 || draft === DRAFT_2020_12;
 }
 
-function enqueueSchema(stack, value) {
-  if (isSchemaObject(value)) stack.push(value);
+function enqueueSchema(stack, value, depth) {
+  if (isSchemaObject(value)) stack.push({ schema: value, depth });
 }
 
 const APPROVED_E2_KEYWORDS = Object.freeze({
@@ -337,24 +337,25 @@ function emptyE2Compatibility() {
   return { recognizedApproved: [], unapproved: [] };
 }
 
-function enqueueNestedSchemas(stack, schema) {
+function enqueueNestedSchemas(stack, schema, depth) {
+  const nextDepth = depth + 1;
   for (const [key, value] of Object.entries(schema)) {
     if (SCHEMA_VALUE_KEYWORDS.has(key)) {
       if (Array.isArray(value)) {
-        for (const item of value) enqueueSchema(stack, item);
+        for (const item of value) enqueueSchema(stack, item, nextDepth);
       } else {
-        enqueueSchema(stack, value);
+        enqueueSchema(stack, value, nextDepth);
       }
       continue;
     }
     if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(value)) {
-      for (const item of value) enqueueSchema(stack, item);
+      for (const item of value) enqueueSchema(stack, item, nextDepth);
       continue;
     }
     if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
       for (const nested of Object.values(value)) {
         if (key === "dependencies" && Array.isArray(nested)) continue;
-        enqueueSchema(stack, nested);
+        enqueueSchema(stack, nested, nextDepth);
       }
     }
   }
@@ -364,30 +365,140 @@ function emptyE2Scan() {
   return { keywords: [], references: [], anchors: [] };
 }
 
-export function scanE2KeywordsAndReferences(schema) {
+const E2_INTERNAL = Object.freeze({
+  LOCAL_TARGET_PRESENT: "LOCAL_TARGET_PRESENT",
+  MISSING_LOCAL_TARGET: "MISSING_LOCAL_TARGET",
+  EXTERNAL_HTTPS: "EXTERNAL_HTTPS",
+  FILE_FORM: "FILE_FORM",
+  NON_HTTPS_EXTERNAL: "NON_HTTPS_EXTERNAL",
+  INVALID_REFERENCE_VALUE: "INVALID_REFERENCE_VALUE",
+  NON_HASH_RECURSIVE_REF: "NON_HASH_RECURSIVE_REF",
+});
+
+function uriReferenceScheme(value) {
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(value);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function decodePointerToken(token) {
+  return token.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
+function decodeUriFragment(fragment) {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return null;
+  }
+}
+
+function jsonPointerExists(document, pointer) {
+  if (pointer === "") return true;
+  if (!pointer.startsWith("/")) return false;
+  let current = document;
+  const seen = new Set();
+  for (const rawToken of pointer.slice(1).split("/")) {
+    if (current === null || typeof current !== "object") return false;
+    if (seen.has(current)) return true;
+    seen.add(current);
+    const token = decodePointerToken(rawToken);
+    if (Array.isArray(current)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(token)) return false;
+      const index = Number(token);
+      if (index >= current.length) return false;
+      current = current[index];
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(current, token)) return false;
+    current = current[token];
+  }
+  return true;
+}
+
+function classifyDynamicRef(value, schema, localAnchors) {
+  if (typeof value !== "string") return E2_INTERNAL.INVALID_REFERENCE_VALUE;
+  if (value === "") return E2_INTERNAL.LOCAL_TARGET_PRESENT;
+  if (value.startsWith("#")) {
+    const fragment = decodeUriFragment(value.slice(1));
+    if (fragment === null) return E2_INTERNAL.INVALID_REFERENCE_VALUE;
+    if (fragment === "") return E2_INTERNAL.LOCAL_TARGET_PRESENT;
+    if (fragment.startsWith("/")) {
+      return jsonPointerExists(schema, fragment)
+        ? E2_INTERNAL.LOCAL_TARGET_PRESENT
+        : E2_INTERNAL.MISSING_LOCAL_TARGET;
+    }
+    return localAnchors.has(fragment)
+      ? E2_INTERNAL.LOCAL_TARGET_PRESENT
+      : E2_INTERNAL.MISSING_LOCAL_TARGET;
+  }
+  const scheme = uriReferenceScheme(value);
+  if (scheme === "https") return E2_INTERNAL.EXTERNAL_HTTPS;
+  if (scheme) return E2_INTERNAL.NON_HTTPS_EXTERNAL;
+  return E2_INTERNAL.FILE_FORM;
+}
+
+function classifyRecursiveRef(value) {
+  return value === "#" ? E2_INTERNAL.LOCAL_TARGET_PRESENT : E2_INTERNAL.NON_HASH_RECURSIVE_REF;
+}
+
+function classifyE2Reference(keyword, value, schema, localAnchors) {
+  if (keyword === "$recursiveRef") return classifyRecursiveRef(value);
+  return classifyDynamicRef(value, schema, localAnchors);
+}
+
+function scanE2KeywordsAndReferencesInternal(schema) {
   const result = emptyE2Scan();
   if (!isSchemaObject(schema)) return result;
   const found = new Set();
+  const localAnchors = new Set();
   const seen = new Set();
-  const stack = [schema];
+  const stack = [{ schema, depth: 0 }];
   while (stack.length > 0) {
-    const current = stack.pop();
+    const { schema: current, depth } = stack.pop();
     if (!isSchemaObject(current) || seen.has(current)) continue;
     seen.add(current);
+    if (typeof current.$anchor === "string") localAnchors.add(current.$anchor);
+    if (typeof current.$dynamicAnchor === "string") localAnchors.add(current.$dynamicAnchor);
     for (const keyword of E2_CONSTRUCTS) {
       if (!Object.prototype.hasOwnProperty.call(current, keyword)) continue;
       found.add(keyword);
       const value = current[keyword];
       if (keyword === "$dynamicRef" || keyword === "$recursiveRef") {
-        result.references.push({ keyword, value });
+        result.references.push({ keyword, value, depth });
       } else {
         result.anchors.push({ keyword, value });
       }
     }
-    enqueueNestedSchemas(stack, current);
+    enqueueNestedSchemas(stack, current, depth);
   }
   result.keywords = E2_CONSTRUCTS.filter((keyword) => found.has(keyword));
+  result.references = result.references.map((entry) => ({
+    ...entry,
+    classification: classifyE2Reference(entry.keyword, entry.value, schema, localAnchors),
+  }));
   return result;
+}
+
+export function scanE2KeywordsAndReferences(schema) {
+  const result = scanE2KeywordsAndReferencesInternal(schema);
+  return {
+    keywords: result.keywords,
+    anchors: result.anchors,
+    references: result.references.map(({ keyword, value, classification }) => ({
+      keyword,
+      value,
+      classification,
+    })),
+  };
+}
+
+function hasAcS107ExternalDynamicRef(draft, schema) {
+  if (draft !== DRAFT_2020_12) return false;
+  return scanE2KeywordsAndReferencesInternal(schema).references.some((entry) => (
+    entry.keyword === "$dynamicRef"
+    && entry.depth <= 40
+    && (entry.classification === E2_INTERNAL.EXTERNAL_HTTPS || entry.classification === E2_INTERNAL.FILE_FORM)
+  ));
 }
 
 function collectE2Constructs(schema) {
@@ -515,6 +626,9 @@ function prepareSchema(schemaPath, loaded) {
   const e2Compatibility = classifyE2Compatibility(draft, schema);
   if (e2Compatibility.unapproved.length > 0) {
     return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };
+  }
+  if (hasAcS107ExternalDynamicRef(draft, schema)) {
+    return { ...failedSchema("UNSUPPORTED", "EXTERNAL_REF", draft), warnings };
   }
   if (supportsE2Isolation(draft) && hasE2Construct(schema)) {
     return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };
