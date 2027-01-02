@@ -925,4 +925,73 @@ describe("Stage 1 E2 keyword and reference-value scanner", () => {
       fs.readFileSync = originalReadFileSync;
     }
   });
+
+  test("keeps depth-41 file-form $dynamicRef at NOT_RUN / AJV_COMPILE without reading a sibling", async () => {
+    const directory = makeTempDir();
+    const siblingPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      $dynamicAnchor: "from-sibling",
+      type: "string",
+    }, "other.json");
+    const schema = {
+      $schema: DRAFT_2020_URI,
+      ...nestProperties({ $dynamicRef: "other.json" }, 41),
+    };
+    const schemaPath = writeSchema(directory, schema);
+    const reads = [];
+    const originalReadFileSync = fs.readFileSync;
+    fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+      reads.push(String(filePath));
+      return originalReadFileSync.call(this, filePath, ...rest);
+    };
+
+    try {
+      transport.reset();
+      const result = await verifyContract({ url: PUBLIC_URL, schemaPath });
+      assertAjvCompile(result, DRAFT_2020_URI);
+      assert.equal(result.errors[0].code === "EXTERNAL_REF", false);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(siblingPath)), false);
+    } finally {
+      fs.readFileSync = originalReadFileSync;
+    }
+  });
+
+  test("classifies beyond-depth HTTPS and file-form $dynamicRef without changing the public AJV_COMPILE result", async () => {
+    const cases = [
+      ["https://example.invalid/s.json", "EXTERNAL_HTTPS"],
+      ["other.json", "FILE_FORM"],
+    ];
+
+    for (const [value, classification] of cases) {
+      const schema = {
+        $schema: DRAFT_2020_URI,
+        ...nestProperties({ $dynamicRef: value }, 41),
+      };
+      const scan = scanE2KeywordsAndReferences(schema);
+      assert.deepEqual(scan.references, [
+        { keyword: "$dynamicRef", value, classification },
+      ], value);
+
+      transport.reset();
+      const result = await verifySchema(schema);
+      assertAjvCompile(result, DRAFT_2020_URI);
+      assert.equal(result.errors[0].code === "EXTERNAL_REF", false, value);
+    }
+  });
+
+  test("keeps beyond-depth non-hash $recursiveRef at NOT_RUN / AJV_COMPILE", async () => {
+    const schema = {
+      $schema: DRAFT_2019_URI,
+      ...nestProperties({ $recursiveRef: "https://example.invalid/s.json" }, 41),
+    };
+    const scan = scanE2KeywordsAndReferences(schema);
+    assert.deepEqual(scan.references, [
+      { keyword: "$recursiveRef", value: "https://example.invalid/s.json", classification: "NON_HASH_RECURSIVE_REF" },
+    ]);
+
+    transport.reset();
+    const result = await verifySchema(schema);
+    assertAjvCompile(result, DRAFT_2019_URI);
+    assert.equal(result.errors[0].code === "EXTERNAL_REF", false);
+  });
 });
