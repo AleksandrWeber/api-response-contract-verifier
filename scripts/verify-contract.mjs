@@ -337,9 +337,37 @@ function emptyE2Compatibility() {
   return { recognizedApproved: [], unapproved: [] };
 }
 
-function collectE2Constructs(schema) {
+function enqueueNestedSchemas(stack, schema) {
+  for (const [key, value] of Object.entries(schema)) {
+    if (SCHEMA_VALUE_KEYWORDS.has(key)) {
+      if (Array.isArray(value)) {
+        for (const item of value) enqueueSchema(stack, item);
+      } else {
+        enqueueSchema(stack, value);
+      }
+      continue;
+    }
+    if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(value)) {
+      for (const item of value) enqueueSchema(stack, item);
+      continue;
+    }
+    if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
+      for (const nested of Object.values(value)) {
+        if (key === "dependencies" && Array.isArray(nested)) continue;
+        enqueueSchema(stack, nested);
+      }
+    }
+  }
+}
+
+function emptyE2Scan() {
+  return { keywords: [], references: [], anchors: [] };
+}
+
+export function scanE2KeywordsAndReferences(schema) {
+  const result = emptyE2Scan();
+  if (!isSchemaObject(schema)) return result;
   const found = new Set();
-  if (!isSchemaObject(schema)) return found;
   const seen = new Set();
   const stack = [schema];
   while (stack.length > 0) {
@@ -347,30 +375,23 @@ function collectE2Constructs(schema) {
     if (!isSchemaObject(current) || seen.has(current)) continue;
     seen.add(current);
     for (const keyword of E2_CONSTRUCTS) {
-      if (Object.prototype.hasOwnProperty.call(current, keyword)) found.add(keyword);
-    }
-    for (const [key, value] of Object.entries(current)) {
-      if (SCHEMA_VALUE_KEYWORDS.has(key)) {
-        if (Array.isArray(value)) {
-          for (const item of value) enqueueSchema(stack, item);
-        } else {
-          enqueueSchema(stack, value);
-        }
-        continue;
-      }
-      if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(value)) {
-        for (const item of value) enqueueSchema(stack, item);
-        continue;
-      }
-      if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
-        for (const nested of Object.values(value)) {
-          if (key === "dependencies" && Array.isArray(nested)) continue;
-          enqueueSchema(stack, nested);
-        }
+      if (!Object.prototype.hasOwnProperty.call(current, keyword)) continue;
+      found.add(keyword);
+      const value = current[keyword];
+      if (keyword === "$dynamicRef" || keyword === "$recursiveRef") {
+        result.references.push({ keyword, value });
+      } else {
+        result.anchors.push({ keyword, value });
       }
     }
+    enqueueNestedSchemas(stack, current);
   }
-  return found;
+  result.keywords = E2_CONSTRUCTS.filter((keyword) => found.has(keyword));
+  return result;
+}
+
+function collectE2Constructs(schema) {
+  return new Set(scanE2KeywordsAndReferences(schema).keywords);
 }
 
 function classifyE2Compatibility(draft, schema) {
