@@ -823,6 +823,16 @@ describe("E1-TD-01 temporary E2 construct isolation", () => {
     for (const [label, draft, schema] of nestedCases) {
       transport.reset();
       const result = await verifySchema(schema);
+      if (label === "2020 properties" || label === "2020 prefixItems") {
+        assert.equal(result.status, "NOT_RUN", label);
+        assert.equal(result.errors[0].code, "UNRESOLVED_REF", label);
+        assert.equal(result.networkAttempted, false, label);
+        assert.equal(transport.dnsLookupCount, 0, label);
+        assert.equal(transport.requestCount, 0, label);
+        assert.equal(result.contract.draft, draft, label);
+        assert.equal(result.contract.status, "INVALID", label);
+        continue;
+      }
       assertE2Isolation(result, draft);
       assert.equal(result.errors[0].code, "AJV_COMPILE", label);
     }
@@ -935,7 +945,7 @@ describe("E1-TD-01 temporary E2 construct isolation", () => {
     assert.equal(draft07Examples.contract.draft, DRAFT_07_URI);
   });
 
-  test("T-TD-01-09 all four rejection cases return NOT_RUN / AJV_COMPILE", async () => {
+  test("T-TD-01-09 all four rejection cases return NOT_RUN with the authorized public code", async () => {
     const cases = [
       [DRAFT_2020_URI, { $schema: DRAFT_2020_URI, $dynamicRef: "#node" }],
       [DRAFT_2020_URI, { $schema: DRAFT_2020_URI, $dynamicAnchor: "node", type: "string" }],
@@ -946,7 +956,10 @@ describe("E1-TD-01 temporary E2 construct isolation", () => {
       transport.reset();
       const result = await verifySchema(schema);
       assert.equal(result.status, "NOT_RUN");
-      assert.equal(result.errors[0].code, "AJV_COMPILE");
+      assert.equal(
+        result.errors[0].code,
+        schema.$dynamicRef === "#node" && schema.$defs === undefined ? "UNRESOLVED_REF" : "AJV_COMPILE",
+      );
       assert.equal(result.contract.draft, draft);
     }
   });
@@ -961,6 +974,11 @@ describe("E1-TD-01 temporary E2 construct isolation", () => {
     for (const schema of cases) {
       transport.reset();
       const result = await verifySchema(schema);
+      assert.equal(result.status, "NOT_RUN");
+      if (schema.$dynamicRef === "#node" && schema.$defs === undefined) {
+        assert.equal(result.errors[0].code, "UNRESOLVED_REF");
+        assert.equal(result.contract.status, "INVALID");
+      }
       assert.equal(result.networkAttempted, false);
       assert.equal(transport.dnsLookupCount, 0);
       assert.equal(transport.requestCount, 0);
@@ -1041,7 +1059,13 @@ describe("E1-TD-01-H1 bounded schema traversal", () => {
     const dynamic = await verifyCompactSchema(
       nestedNotSchemaText(DRAFT_2020_URI, DEEP_SCHEMA_DEPTH, '{"$dynamicRef":"#node"}'),
     );
-    assertE2Isolation(dynamic, DRAFT_2020_URI);
+    assert.equal(dynamic.status, "NOT_RUN");
+    assert.equal(dynamic.errors[0].code, "UNRESOLVED_REF");
+    assert.equal(dynamic.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+    assert.equal(dynamic.contract.draft, DRAFT_2020_URI);
+    assert.equal(dynamic.contract.status, "INVALID");
 
     transport.reset();
     const recursive = await verifyCompactSchema(
@@ -1117,7 +1141,13 @@ describe("E1-M1 deep schema serialization guard", () => {
     const result = await verifyCompactSchema(
       nestedNotSchemaText(DRAFT_2020_URI, M1_SCHEMA_DEPTH, '{"$dynamicRef":"#node"}'),
     );
-    assertE2Isolation(result, DRAFT_2020_URI);
+    assert.equal(result.status, "NOT_RUN");
+    assert.equal(result.errors[0].code, "UNRESOLVED_REF");
+    assert.equal(result.networkAttempted, false);
+    assert.equal(transport.dnsLookupCount, 0);
+    assert.equal(transport.requestCount, 0);
+    assert.equal(result.contract.draft, DRAFT_2020_URI);
+    assert.equal(result.contract.status, "INVALID");
   });
 
   test("T-M1-05 deep Draft 2019-09 nested $recursiveRef remains isolated", async () => {

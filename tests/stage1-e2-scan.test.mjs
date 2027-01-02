@@ -70,6 +70,16 @@ function assertExternalRef(result, draft) {
   assertNoNetwork(result);
 }
 
+function assertUnresolvedRef(result, draft) {
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(result.errors[0].code, "UNRESOLVED_REF");
+  assert.equal(result.contract.status, "INVALID");
+  assert.equal(result.contract.draft, draft);
+  assert.equal(JSON.stringify(result).includes("MISSING_LOCAL_TARGET"), false);
+  assert.equal(JSON.stringify(result).includes("LOCAL_TARGET_PRESENT"), false);
+  assertNoNetwork(result);
+}
+
 describe("Stage 1 E2 keyword and reference-value scanner", () => {
   beforeEach(() => {
     prepareProjectCwd();
@@ -476,10 +486,6 @@ describe("Stage 1 E2 keyword and reference-value scanner", () => {
         $defs: { node: { $dynamicAnchor: "node", type: "string" } },
       },
       {
-        $schema: DRAFT_2020_URI,
-        $dynamicRef: "#missing",
-      },
-      {
         $schema: DRAFT_2019_URI,
         $recursiveRef: "#",
       },
@@ -820,10 +826,6 @@ describe("Stage 1 E2 keyword and reference-value scanner", () => {
       },
       {
         $schema: DRAFT_2020_URI,
-        $dynamicRef: "#missing",
-      },
-      {
-        $schema: DRAFT_2020_URI,
         $dynamicRef: "http://example.invalid/s.json",
       },
       {
@@ -993,5 +995,161 @@ describe("Stage 1 E2 keyword and reference-value scanner", () => {
     const result = await verifySchema(schema);
     assertAjvCompile(result, DRAFT_2019_URI);
     assert.equal(result.errors[0].code === "EXTERNAL_REF", false);
+  });
+
+  test("T-E-28 maps a missing local named $dynamicRef to NOT_RUN / UNRESOLVED_REF", async () => {
+    transport.reset();
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "#missing-node",
+    });
+    assertUnresolvedRef(result, DRAFT_2020_URI);
+  });
+
+  test("T-E-28 maps a missing local JSON Pointer $dynamicRef to NOT_RUN / UNRESOLVED_REF", async () => {
+    transport.reset();
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "#/$defs/missing",
+    });
+    assertUnresolvedRef(result, DRAFT_2020_URI);
+  });
+
+  test("T-E-28 maps a missing local $dynamicRef beyond depth 40 to NOT_RUN / UNRESOLVED_REF", async () => {
+    for (const depth of [41, 45]) {
+      transport.reset();
+      const result = await verifySchema({
+        $schema: DRAFT_2020_URI,
+        ...nestProperties({ $dynamicRef: "#missing-node" }, depth),
+      });
+      assertUnresolvedRef(result, DRAFT_2020_URI);
+    }
+  });
+
+  test("T-E-28 does not load a sibling schema file for a missing local $dynamicRef", async () => {
+    const directory = makeTempDir();
+    const siblingPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      $defs: { missing: { type: "string" } },
+      $dynamicAnchor: "missing-node",
+      type: "string",
+    }, "other.json");
+    const schemaPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "#/$defs/missing",
+    });
+    const reads = [];
+    const originalReadFileSync = fs.readFileSync;
+    fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+      reads.push(String(filePath));
+      return originalReadFileSync.call(this, filePath, ...rest);
+    };
+
+    try {
+      transport.reset();
+      const result = await verifyContract({ url: PUBLIC_URL, schemaPath });
+      assertUnresolvedRef(result, DRAFT_2020_URI);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(siblingPath)), false);
+    } finally {
+      fs.readFileSync = originalReadFileSync;
+    }
+  });
+
+  test("present local $dynamicRef targets do not receive UNRESOLVED_REF", async () => {
+    const cases = [
+      {
+        $schema: DRAFT_2020_URI,
+        $dynamicRef: "#node",
+        $defs: { node: { $anchor: "node", type: "string" } },
+      },
+      {
+        $schema: DRAFT_2020_URI,
+        $dynamicRef: "#node",
+        $defs: { node: { $dynamicAnchor: "node", type: "string" } },
+      },
+      {
+        $schema: DRAFT_2020_URI,
+        $dynamicRef: "#/$defs/node",
+        $defs: { node: { type: "string" } },
+      },
+      {
+        $schema: DRAFT_2020_URI,
+        $dynamicRef: "#",
+        type: "string",
+      },
+      {
+        $schema: DRAFT_2020_URI,
+        ...nestProperties({
+          $dynamicRef: "#node",
+          $defs: { node: { $dynamicAnchor: "node", type: "string" } },
+        }, 41),
+      },
+    ];
+
+    for (const schema of cases) {
+      transport.reset();
+      const result = await verifySchema(schema);
+      assertAjvCompile(result, DRAFT_2020_URI);
+      assert.equal(result.errors[0].code === "UNRESOLVED_REF", false);
+      assert.equal(result.errors[0].code === "EXTERNAL_REF", false);
+      assert.equal(result.contract.status === "READY", false);
+    }
+  });
+
+  test("AC-S1-07 takes precedence when a within-depth external $dynamicRef coexists with a missing local $dynamicRef", async () => {
+    transport.reset();
+    const result = await verifySchema({
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "https://example.invalid/s.json",
+      $defs: {
+        local: { $dynamicRef: "#missing-node" },
+      },
+    });
+    assertExternalRef(result, DRAFT_2020_URI);
+    assert.equal(result.errors[0].code === "UNRESOLVED_REF", false);
+  });
+
+  test("AC-S1-07 takes precedence over AC-S1-10 for mixed file-form and missing local $dynamicRef without reading a sibling", async () => {
+    const directory = makeTempDir();
+    const siblingPath = writeSchema(directory, {
+      $schema: DRAFT_2020_URI,
+      $dynamicAnchor: "missing-node",
+      type: "string",
+    }, "other.json");
+    const schema = {
+      $schema: DRAFT_2020_URI,
+      $dynamicRef: "other.json",
+      $defs: {
+        local: { $dynamicRef: "#missing-node" },
+      },
+    };
+    const schemaPath = writeSchema(directory, schema);
+    const reads = [];
+    const originalReadFileSync = fs.readFileSync;
+    fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
+      reads.push(String(filePath));
+      return originalReadFileSync.call(this, filePath, ...rest);
+    };
+
+    try {
+      const scan = scanE2KeywordsAndReferences(schema);
+      assert.deepEqual(sortedReferences(scan.references), [
+        { keyword: "$dynamicRef", value: "#missing-node", classification: "MISSING_LOCAL_TARGET" },
+        { keyword: "$dynamicRef", value: "other.json", classification: "FILE_FORM" },
+      ]);
+      assert.equal(scan.anchors.some((entry) => entry.value === "missing-node"), false);
+
+      transport.reset();
+      const result = await verifyContract({ url: PUBLIC_URL, schemaPath });
+      assert.equal(result.status, "NOT_RUN");
+      assert.equal(result.errors[0].code, "EXTERNAL_REF");
+      assert.equal(result.contract.status, "UNSUPPORTED");
+      assert.equal(result.contract.draft, DRAFT_2020_URI);
+      assert.equal(result.errors[0].code === "UNRESOLVED_REF", false);
+      assertNoNetwork(result);
+      assert.equal(reads.some((entry) => path.resolve(entry) === path.resolve(siblingPath)), false);
+    } finally {
+      fs.readFileSync = originalReadFileSync;
+    }
   });
 });

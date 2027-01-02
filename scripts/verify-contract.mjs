@@ -501,6 +501,14 @@ function hasAcS107ExternalDynamicRef(draft, schema) {
   ));
 }
 
+function hasAcS110MissingLocalDynamicRef(draft, schema) {
+  if (draft !== DRAFT_2020_12) return false;
+  return scanE2KeywordsAndReferencesInternal(schema).references.some((entry) => (
+    entry.keyword === "$dynamicRef"
+    && entry.classification === E2_INTERNAL.MISSING_LOCAL_TARGET
+  ));
+}
+
 function collectE2Constructs(schema) {
   return new Set(scanE2KeywordsAndReferences(schema).keywords);
 }
@@ -629,6 +637,9 @@ function prepareSchema(schemaPath, loaded) {
   }
   if (hasAcS107ExternalDynamicRef(draft, schema)) {
     return { ...failedSchema("UNSUPPORTED", "EXTERNAL_REF", draft), warnings };
+  }
+  if (hasAcS110MissingLocalDynamicRef(draft, schema)) {
+    return { ...failedSchema("INVALID", "UNRESOLVED_REF", draft, e2Compatibility), warnings };
   }
   if (supportsE2Isolation(draft) && hasE2Construct(schema)) {
     return { ...failedSchema("INVALID", "AJV_COMPILE", draft, e2Compatibility), warnings };

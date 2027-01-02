@@ -247,6 +247,14 @@ describe("E2-BL-06 draft/keyword compatibility boundary", () => {
       const result = await verifySchema(schema);
       assert.equal(result.contract.e2Compatibility.recognizedApproved.length > 0, true, draft);
       assert.deepEqual(result.contract.e2Compatibility.unapproved, [], draft);
+      if (schema.$dynamicRef === "#node" && schema.$defs === undefined) {
+        assert.equal(result.status, "NOT_RUN");
+        assert.equal(result.errors[0].code, "UNRESOLVED_REF");
+        assert.equal(result.contract.status, "INVALID");
+        assert.equal(result.contract.draft, draft);
+        assertNoNetwork(result);
+        continue;
+      }
       assertAjvCompile(result, draft);
     }
   });
